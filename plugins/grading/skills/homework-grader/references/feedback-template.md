@@ -441,11 +441,3 @@ for path in sys.argv[1:]:
 A document with zero tables never got its rubric summary; regenerate it. A document
 that raises on open is corrupt -- usually a template value that was `undefined` when
 the docx package serialized it.
-
-Spot-check one visually by converting it to PDF:
-
-```bash
-soffice --headless --convert-to pdf <feedback_file.docx>
-# macOS, where soffice is not on PATH:
-# /Applications/LibreOffice.app/Contents/MacOS/soffice --headless --convert-to pdf <file>
-```

@@ -8,7 +8,7 @@ This is the code template for generating the `scores.xlsx` class summary spreads
 2. [Data Structures to Adapt](#data-structures-to-adapt)
 3. [Complete Template Code](#complete-template-code)
 4. [Formatting Constants](#formatting-constants)
-5. [Recalculation](#recalculation)
+5. [Totals Without a Recalculation](#totals-without-a-recalculation)
 
 ---
 
@@ -274,6 +274,7 @@ for i in range(len(rubric_short)):
 ws.column_dimensions[get_column_letter(4 + len(rubric_short))].width = 10
 
 # --- Save ---
+wb.calculation.fullCalcOnLoad = True   # Excel computes the totals on open
 wb.save(OUTPUT_PATH)
 print(f"Saved: {OUTPUT_PATH}")
 ```
@@ -299,36 +300,8 @@ Leave one column free after Total. `sync_scores.py` adds a **Round** column ther
 
 ---
 
-## Learning Suite Upload CSV
+## Totals Without a Recalculation
 
-`scores.xlsx` is the instructor's working sheet; Learning Suite's grade import wants something much narrower, and rejects the rest:
+openpyxl saves formulas without their computed values. Setting `wb.calculation.fullCalcOnLoad = True` before saving tells Excel and Numbers to compute every formula when the file opens, so the Total column and the statistics rows read correctly for the instructor.
 
-```
-Net ID,Homework 1 - Head Calculations
-mattd1,29
-jra94,30
-```
-
-`Net ID` in the top-left cell, the assignment title beside it, plain numbers, one row per student. Both columns need a header or nothing imports. The max-points row, the per-item columns, and the average rows must all stay out — an `Average (points)` row imports as a student who does not exist.
-
-Do not write this from `grading_results.json`: at that point the identities are still codes.
-
-You do not write it at all. `sync_scores.py` builds it in Phase 6, after the instructor has read the feedback documents and edited the ones they disagreed with — the CSV has to reflect those edits, and an export made during grading would be a snapshot of the draft. It is named for its round, `scores_upload1.csv` for the first pass and `scores_upload2.csv` for a later batch, and holds only the students that round graded.
-
----
-
-## Recalculation
-
-After creating `scores.xlsx`, recalculate formulas so cached values are correct:
-
-```bash
-python "${CLAUDE_PLUGIN_ROOT}/skills/homework-grader/scripts/recalc.py" scores.xlsx
-```
-
-If `recalc.py` is not available, use LibreOffice:
-```bash
-libreoffice --headless --calc --convert-to xlsx --outdir /tmp scores.xlsx
-cp /tmp/scores.xlsx scores.xlsx
-```
-
-This ensures the AVERAGE formulas in the statistics rows have computed values, not just formula text.
+Nothing in the pipeline reads those computed values. `canvas_push.py` and `debrief_stats.py` add up the rubric cells themselves, which is why the rubric cells must hold plain numbers and never formulas.

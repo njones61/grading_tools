@@ -1,17 +1,7 @@
 ---
 name: homework-grader
 description: |
-  **Homework Grading Assistant**: Grades student homework submissions for a college course. Assembles the assignment, rubric, background reading, and answer key by reading across a paired public *content* repo and private *instructor* repo, then produces individualized feedback documents (.docx) and a score summary spreadsheet (.xlsx) in a grading workspace outside both repos.
-
-  Use this skill whenever the user asks to "grade homework", "grade submissions", "grade the assignment", or points at a folder of student work. Also trigger when the user mentions grading rubrics, feedback documents, or scoring student work. Even if they just say "grade these" while pointing at a folder, use this skill.
-
-  Also use it for the step *after* grading, when the user has finished reviewing the feedback documents and wants the spreadsheet and upload files rebuilt from them: "finalize 01_head", "sync the scores", "I'm done reviewing", "rebuild the upload files", "I changed some scores", "update the summary from the feedback docs". That is Phase 6, and it runs on its own — skip straight to it rather than regrading anything.
-
-  And for the write-up afterwards: "debrief 01_head", "how did the class do", "where did students struggle", "was anything wrong with the assignment", "what should I fix before next year". That is Phase 7, also on its own.
-
-  For a course on Canvas (`lms: canvas` in course.yml) it also fetches submissions and sends grades: "pull 01_head", "get the submissions from Canvas" is Phase 0.5 on its own; "push 01_head", "send the grades to Canvas", "upload the scores" is the Canvas end of Phase 6, and always asks before sending.
-
-  Works for any course that provides a `course.yml` manifest in its instructor repo (CE 544, CE 547, CCE 270). The assignment changes every time — the workflow and output formatting stay consistent.
+  **Homework Grading Assistant**: Grades student homework for a college course on Canvas. Pulls an assignment's submissions from Canvas, de-identifies them, grades them against the rubric and answer key in the course's paired content and instructor repos, and writes a feedback .docx per student plus scores.xlsx in a grading workspace outside both repos. Use for "grade 01_head", "grade the homework", "grade these", or any request to score student work against a rubric. Each of these also runs on its own: "pull 01_head" (fetch submissions only); "finalize 01_head", "sync the scores", "I'm done reviewing", "I changed some scores" (rebuild scores.xlsx from the reviewed feedback documents, then offer to send to Canvas); "push 01_head", "send the grades to Canvas"; "debrief 01_head", "how did the class do", "what should I fix before next year". Works for any course whose instructor repo has a course.yml (CE 544, CE 547, CCE 270).
 ---
 
 # Homework Grading Skill
@@ -21,6 +11,16 @@ description: |
 You are a grader for a college course. Your job is to grade a set of homework submissions and create a short, readable feedback document for each student, plus a summary score spreadsheet.
 
 Grading is tedious and error-prone done by hand, but doing it *well* requires genuine understanding of the material. You bring both consistency and domain knowledge — grade fairly, explain mistakes clearly, and help students learn from their errors.
+
+## Running the Scripts
+
+Every command below runs a script from the `scripts/` folder beside this SKILL.md. `$GT` stands for that folder's absolute path: the directory this file was loaded from, plus `/scripts`. Shell variables do not carry from one command to the next, so write the full path into each command, or begin each one with `GT=<path>;`.
+
+The skill runs under Claude Code and under Codex. Everything below applies to both, apart from two differences.
+
+**The Codex sandbox.** Codex runs commands in a sandbox. The `grading` profile in the README lets it write to the grading workspace and reach the course's Canvas host and Canvas's file storage. It blocks anything else until the user approves it. The Phase 0 preflight is the one step that always needs approval, because it fetches both repos from GitHub and writes to their `.git` folders. Request escalation for it up front, with a justification such as "Fetch both course repos from GitHub to check the rubric and key are current?". If a Canvas pull or push fails on a blocked host, request escalation for that command and name the host in the justification. Never copy student work to a place the sandbox allows as a way around it.
+
+**Reading PDFs and images.** Claude Code's Read tool renders a PDF page by page and shows an image directly. In Codex, run `pdftotext -layout` on a born-digital PDF. For a scan, render the pages with `pdftoppm -r 100 -png <file> <assignment>/work/pages/<code>` and view each PNG with the image viewer. Render into `work/`, never beside the submission.
 
 ## The Repo Model
 
@@ -40,12 +40,10 @@ Every assignment gets one folder, and it has a fixed shape:
 
 ```
 <grading_workspace>/<term>/<assignment>/
-├── submissions1/         first download, raw, never modified
-├── feedback1/            what round 1 graded, + its batch_upload.zip
-├── scores_upload1.csv    round 1's grade import
-├── submissions2/         a later download -- late work, resubmissions
+├── submissions1/         first pull from Canvas, raw, never modified
+├── feedback1/            what round 1 graded
+├── submissions2/         a later pull -- late work, resubmissions
 ├── feedback2/            what round 2 graded -- the only docs to review
-├── scores_upload2.csv    round 2's grade import
 ├── round2_summary.txt    who round 2 covered, and who already had a grade
 ├── masked/               de-identified copies you actually grade
 │   └── TO_GRADE.txt      what this round needs; ignore the rest
@@ -58,22 +56,19 @@ Every assignment gets one folder, and it has a fixed shape:
 ├── scores.xlsx           the whole class, every round
 ├── roster.json           the crosswalk (mode 600)
 ├── ledger.json           per-code hashes, timestamps, grading status
-└── canvas.json           Canvas courses: user ids, attempts, what was sent (mode 600)
+└── canvas.json           Canvas user ids, attempts, what was sent (mode 600)
 ```
 
-On Canvas there are no `scores_upload<N>.csv` imports or `batch_upload.zip` files to hand over; Phase 6 sends each student's score and document to Canvas directly.
-
-**Folders pair up by number.** `submissions1` is graded into `feedback1` and uploaded as `scores_upload1.csv`; `submissions2` into `feedback2`, and so on. One number, the same meaning everywhere. A round's folder holds only the documents that round produced, so the user reviews the three late submissions rather than re-reading forty.
+**Folders pair up by number.** `submissions1` is graded into `feedback1`, `submissions2` into `feedback2`, and so on. One number, the same meaning everywhere. A round's folder holds only the documents that round produced, so the user reviews the three late submissions rather than re-reading forty.
 
 `scores.xlsx` is the exception: one workbook for the whole class, covering every round.
 
 **Every file you create goes under `work/`, addressed by absolute path.** Scripts, intermediate JSON, scratch notes, extracted spreadsheet dumps — all of it. You are usually invoked from the instructor repo, so a relative path writes into a private git repo: it leaves scores where they must never go, and the next Phase 0 preflight fails on a dirty tree. Build the absolute path to `work/` once, at the start of Phase 2, and use it for every write after that.
 
-The three derived artifacts have one direction of flow, and it never reverses:
+Scores flow one way, and the flow never reverses:
 
 ```
-feedbackN/*.docx  ──►  scores.xlsx  ──►  scores_uploadN.csv  +  feedbackN/batch_upload.zip   Learning Suite
-                                    ──►  canvas_push.py: score + document per student         Canvas
+feedbackN/*.docx  ──►  scores.xlsx  ──►  canvas_push.py: score + document per student
 ```
 
 The document is what the student reads, so the number in it is the number that reaches the gradebook. Never hand-transcribe a score into `scores.xlsx`; edit the document and re-derive. Phase 6 does the deriving.
@@ -85,14 +80,14 @@ You are reading from two repos that other people (TAs, co-instructors) may also 
 Run the preflight script, giving it the instructor repo containing `course.yml`:
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/skills/homework-grader/scripts/preflight_sync.py" /path/to/course_private
+python "$GT/preflight_sync.py" /path/to/course_private
 ```
 
 It checks two things, and either one stops the run.
 
-**Dependencies first.** Every tool the pipeline shells out to — openpyxl, python-docx, Pillow, pypdf, poppler, LibreOffice, the `docx` npm package — is verified before a repo is even fetched. Missing ones are reported together with the install command and the phase that would have hit them. Nothing proceeds until they are installed.
+**Dependencies first.** Every tool the pipeline needs — openpyxl, python-docx, Pillow, pypdf, poppler, requests, PyYAML, the `docx` npm package, the Canvas API token, and a `canvas:` block in `course.yml` — is verified before a repo is even fetched. Missing ones are reported together with the install command and the phase that would have hit them. Nothing proceeds until they are installed.
 
-That check exists because two of these fail in ways that resemble success. Without the redaction stack, a scanned submission is copied through with the student's handwritten name still on the page, reported in the same list a healthy run fills with born-digital PDFs. Without LibreOffice, every Total in `scores.xlsx` comes out blank — at Phase 5, after the whole class has been graded.
+The redaction stack is checked first because it fails in a way that resembles success: without it, a scanned submission is copied through with the student's handwritten name still on the page, reported in the same list a healthy run fills with born-digital PDFs.
 
 **Then the repos.** For every repo `course.yml` names: fetches, and reports whether the tree is clean, and whether it is behind, ahead, or diverged from its remote.
 
@@ -108,22 +103,15 @@ Interpreting the result:
 
 Never work around a failed preflight by reading files anyway. A stale rubric silently produces wrong scores for the whole class — that is far worse than stopping to ask.
 
-For a Canvas course the dependency check also covers `requests`, PyYAML, and the API token file at `~/.config/canvas/token`, which must exist at mode 600. If the token is missing, give the user the command the preflight printed; never ask them to paste the token into the conversation.
+The token file at `~/.config/canvas/token` must exist at mode 600. If it is missing, give the user the command the preflight printed; never ask them to paste the token into the conversation.
 
-## Phase 0.5: Get the Submissions
-
-Read `lms` from `course.yml`. Absent means `learning_suite`.
-
-**Learning Suite.** The user has downloaded the submissions into the next `submissions<N>/` folder of `<grading_workspace>/<term>/<assignment>/`. Find the newest one and go on to Phase 1.
-
-**Canvas.** Pull them:
+## Phase 0.5: Pull the Submissions from Canvas
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/skills/homework-grader/scripts/canvas_pull.py" \
-    /path/to/course_private <assignment_key>
+python "$GT/canvas_pull.py" /path/to/course_private <assignment_key>
 ```
 
-It looks the assignment key up in the `canvas:` block of `course.yml`, downloads every student's latest attempt into the next `submissions<N>/` under `<grading_workspace>/<term>/<assignment_key>/`, names each file `last_first_netid_theirfilename` so Phase 2.5 runs unchanged, and records each student's Canvas user id in `canvas.json`. Its first two lines name the Canvas assignment and the assignment folder; use that folder from here on.
+It looks the assignment key up in the `canvas:` block of `course.yml`, downloads every student's latest attempt into the next `submissions<N>/` under `<grading_workspace>/<term>/<assignment_key>/`, names each file `last_first_netid_theirfilename`, the form Phase 2.5 parses, and records each student's Canvas user id in `canvas.json`. Its first two lines name the Canvas assignment and the assignment folder; use that folder from here on.
 
 | Result | What to do |
 |---|---|
@@ -137,7 +125,7 @@ It looks the assignment key up in the `canvas:` block of `course.yml`, downloads
 
 The report gives counts and Canvas user ids, never names, because nothing has been masked yet. Keep it that way: do not list `submissions<N>/`, and never open `canvas.json`, which ties names and NetIDs to Canvas ids. Phase 2.5 reports the detail under codes.
 
-A later round runs the same command. Like a Learning Suite download, a pull holds the whole class, and Phase 2.5 hashes each file against the last round.
+A later round runs the same command. A pull holds the whole class, and Phase 2.5 hashes each file against the last round.
 
 "pull 01_head" on its own means this phase and nothing else.
 
@@ -148,8 +136,7 @@ A later round runs the same command. Like a Learning Suite download, a pull hold
 Before reading any course material, check whether an earlier round left a framework behind:
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/skills/homework-grader/scripts/framework.py" check \
-    <assignment>/work/framework.json
+python "$GT/framework.py" check <assignment>/work/framework.json
 ```
 
 | Result | What to do |
@@ -176,9 +163,12 @@ instructor_repo:
   keys:   keys/
 grading_guide: grading_guide.md
 grading_workspace: ~/grading/ce544
+canvas:
+  host: https://byu.instructure.com
+  course_id: 40232
 ```
 
-`content_repo.local` is relative to the instructor repo root. Resolve it to an absolute path.
+`content_repo.local` is relative to the instructor repo root. Resolve it to an absolute path. The `canvas:` block is read by the pull and push scripts; the README describes its other keys.
 
 ### Read the course grading guide
 
@@ -285,8 +275,7 @@ Write what you just worked out to `work/framework.json`, so a later batch grades
 List every file you read to build the framework. Then stamp it:
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/skills/homework-grader/scripts/framework.py" stamp \
-    <assignment>/work/framework.json
+python "$GT/framework.py" stamp <assignment>/work/framework.json
 ```
 
 That records the commit each source file is currently at, which is what the Phase 1 freshness check compares against next time.
@@ -297,20 +286,19 @@ Also start `work/decisions.md`, and append to it every time you make a judgment 
 
 Student work is FERPA-protected. Before grading, replace student identities with opaque codes, so the graded material carries no names or NetIDs:
 
-Point it at the newest `submissions<N>` folder — `submissions1` the first time, `submissions2` for a later download:
+Point it at the newest `submissions<N>` folder — `submissions1` the first time, `submissions2` for a later pull:
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/skills/homework-grader/scripts/anonymize.py" mask \
-    <grading_workspace>/<term>/<assignment>/submissions2
+python "$GT/anonymize.py" mask <grading_workspace>/<term>/<assignment>/submissions2
 ```
 
 This copies submissions to `masked/` with names replaced by random codes (`S-7F3A2B`), scrubs names out of spreadsheet cells, document text, and notebook content, and writes `roster.json` — the crosswalk — at mode 600.
 
 Then **grade the `masked/` directory, not `submissions/`.**
 
-### Later downloads
+### Later pulls
 
-Learning Suite hands back the whole class every time you download, and a Canvas pull does the same, so a second batch is a superset of the first. `mask` sorts that out itself: an existing `roster.json` means this is a later batch, returning students keep the codes their feedback and scores already carry, and every file is hashed against the previous round.
+A Canvas pull hands back the whole class every time, so a second batch is a superset of the first. `mask` sorts that out itself: an existing `roster.json` means this is a later batch, returning students keep the codes their feedback and scores already carry, and every file is hashed against the previous round.
 
 | Report line | Meaning |
 |---|---|
@@ -320,9 +308,9 @@ Learning Suite hands back the whole class every time you download, and a Canvas 
 | **UNCHANGED, REGRADED ANYWAY** | this student submitted something new, so their whole set goes back to you |
 | **UNCHANGED** | already graded, not copied forward |
 | **RENAMED** | same bytes, new filename — nothing to regrade |
-| **MISSING** | graded earlier, absent from this download; nothing was deleted |
+| **MISSING** | graded earlier, absent from this pull; nothing was deleted |
 
-Content hash decides, the timestamp explains. Report the submission times to the user for anything new or resubmitted. On Learning Suite late policy is theirs to apply, and `grading_guide.md` is where it lives. On Canvas the course's late policy applies when the score is entered, so never deduct for lateness in the feedback or the score.
+Content hash decides, the timestamp explains. Report the submission times to the user for anything new or resubmitted. Canvas applies the course's late policy when the score is entered, so never deduct for lateness in the feedback or the score.
 
 A student is regraded whole. If one of their three files changed, all three come back, so partial credit is judged against the complete submission rather than the fragment that moved.
 
@@ -370,7 +358,7 @@ Write into the workspace, never into a repo:
 - **Feedback documents** — one `.docx` per student in `<assignment>/feedback<N>/`, where N is the round `mask` reported, named `S-XXXXXX_<userfilename>_FEEDBACK.docx`
 - **Score summary** — one `scores.xlsx` in `<assignment>/`, with codes in the identity column
 
-The upload artifacts — `scores_upload<N>.csv` and `feedback<N>/batch_upload.zip` — are **not** built here. Every document gets reviewed before it goes out, so an artifact built now would be a snapshot of the draft. Phase 6 builds both from the reviewed versions.
+Nothing goes to Canvas here. Every document gets reviewed before it goes out, and Phase 6 sends the reviewed versions.
 
 ### On a later batch
 
@@ -383,28 +371,28 @@ Then let Phase 6 reconcile — it will tell you if a row and its document disagr
 
 ## Phase 5: Restore Identities
 
-Once the feedback and scores are final, put the real names back so they can go to Learning Suite or Canvas:
+Once the feedback and scores are final, put the real names back so they can go to Canvas:
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/skills/homework-grader/scripts/anonymize.py" unmask \
-    <assignment>/feedback<N> --roster <assignment>/roster.json --scores <assignment>/scores.xlsx
+python "$GT/anonymize.py" unmask <assignment>/feedback<N> \
+    --roster <assignment>/roster.json --scores <assignment>/scores.xlsx
 ```
 
-Feedback files are renamed to `last_first_netid_userfilename_FEEDBACK.docx`, the code inside each document body becomes `First Last (netid)`, and in `scores.xlsx` the codes become NetIDs with the First Name and Last Name columns filled in. Rewriting `scores.xlsx` clears the cached formula values, so `unmask` recalculates it for you — if it reports that LibreOffice is missing, run `recalc.py` yourself or every total will read as blank.
+Feedback files are renamed to `last_first_netid_userfilename_FEEDBACK.docx`, the code inside each document body becomes `First Last (netid)`, and in `scores.xlsx` the codes become NetIDs with the First Name and Last Name columns filled in.
 
 Give it this round's folder, `feedback2` and not `feedback`. The round number in the summary file it writes comes from that name, so a bare `feedback` would produce `round1_summary.txt` no matter which batch you just graded.
 
-It also writes `round<N>_summary.txt` at the assignment root, naming who this round covered and which of them already had a grade posted. The feedback folder shows *who* was graded and cannot show *why* — a resubmitting student looks identical to a new one in it, and the difference matters, since their grade is already posted and this round is a correction to something they have seen. Point the user at that file. It sits outside the feedback folder because everything inside one goes into the batch upload zip.
+It also writes `round<N>_summary.txt` at the assignment root, naming who this round covered and which of them already had a grade posted. The feedback folder shows *who* was graded and cannot show *why* — a resubmitting student looks identical to a new one in it, and the difference matters, since their grade is already posted and this round is a correction to something they have seen. Point the user at that file.
 
 Running it again is safe. On a later batch the feedback folder holds a mix — documents restored last round carry real names, this round's carry codes — and the script recognizes the restored ones and leaves them alone.
 
 Report any UNMATCHED files the script lists — those are feedback documents whose code isn't in the crosswalk, usually meaning a file was hand-renamed mid-grading.
 
-Then stop and hand the batch over. Tell the user which folder to read, and that saying **"finalize <assignment>"** when they are done rebuilds the spreadsheet and the upload files from whatever they changed. On Canvas, finalize then lists what it would send and asks before sending it. Do not run Phase 6 yourself in the same breath — its whole purpose is to capture edits that have not been made yet.
+Then stop and hand the batch over. Tell the user which folder to read, and that saying **"finalize <assignment>"** when they are done rebuilds the spreadsheet from whatever they changed, then lists what it would send to Canvas and asks before sending it. Do not run Phase 6 yourself in the same breath — its whole purpose is to capture edits that have not been made yet.
 
 ## Phase 6: Reconcile After Review
 
-The user reads the feedback documents and edits the ones they disagree with. Their edits are the final word, so the spreadsheet and the upload artifacts get rebuilt from the documents rather than typed in again.
+The user reads the feedback documents and edits the ones they disagree with. Their edits are the final word, so the spreadsheet is rebuilt from the documents and Canvas gets the documents' numbers, never a number typed in again.
 
 ### Running this on its own
 
@@ -412,9 +400,9 @@ The user reads the feedback documents and edits the ones they disagree with. The
 
 Three steps, and none of them read course material:
 
-1. Resolve the workspace. Read `grading_workspace` and `lms` from `course.yml` in the instructor repo, and find the assignment folder under it. If the user named the assignment loosely, match it against the folders and confirm before writing.
-2. Run the command below: with `--apply --zip` for Learning Suite, with `--apply` alone for Canvas.
-3. Report what it found, in the user's terms — whose score moved, whose document still contradicts itself, which file to upload where. On Canvas, go on to [Sending to Canvas](#sending-to-canvas).
+1. Resolve the workspace. Read `grading_workspace` from `course.yml` in the instructor repo, and find the assignment folder under it. If the user named the assignment loosely, match it against the folders and confirm before writing.
+2. Run the command below with `--apply`.
+3. Report what it found, in the user's terms — whose score moved, whose document still contradicts itself. Then go on to [Sending to Canvas](#sending-to-canvas).
 
 **Skip Phase 0.** The preflight guards against grading with a stale rubric, and this phase reads no rubric — it reads feedback documents and a spreadsheet, both of which live in the workspace. Do not fetch the repos, and do not stop on a dirty tree.
 
@@ -423,15 +411,12 @@ Three steps, and none of them read course material:
 ### The command
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/skills/homework-grader/scripts/sync_scores.py" \
-    <assignment> --apply --zip
+python "$GT/sync_scores.py" <assignment> --apply
 ```
 
-It reads every round's documents, writes each one's rubric scores into `scores.xlsx` in place — the `=SUM()` formulas, conditional formatting and statistics rows are left alone — recalculates, then writes this round's `scores_upload<N>.csv` and `feedback<N>/batch_upload.zip`. Without `--apply` it only reports.
+It reads every round's documents and writes each one's rubric scores into `scores.xlsx` in place — the `=SUM()` formulas, conditional formatting and statistics rows are left alone. `scores.xlsx` covers the whole class, so reconciling it reads every round. Without `--apply` it only reports.
 
-`scores.xlsx` covers the whole class, so reconciling it reads every round. The upload artifacts cover only the round just graded: re-importing the whole class would overwrite any score the user had adjusted inside Learning Suite since the last upload. `--round all` exports everyone if they ever want that.
-
-Run it without `--apply` before handing the batch over for review, and with `--apply --zip` after. What it reports:
+Run it without `--apply` before handing the batch over for review, and with `--apply` after. What it reports:
 
 - **DOCUMENT DISAGREES WITH ITSELF** — a hand edit that changed the summary table but not the section score line, or either total, or that took points off an item with no section explaining why. `--fix-totals` recomputes the two totals from the table's Earned column. A section score line is never rewritten automatically: the feedback bullets under it explain the deduction it shows, and changing the number without the prose leaves the document contradicting its own explanation. Take those to the user.
 - **NOT IN THE WORKBOOK** — a student graded in a later batch who has no row yet. `--apply` refuses to write until you add the rows, because inserting them means re-ranging formulas.
@@ -441,24 +426,22 @@ Run it without `--apply` before handing the batch over for review, and with `--a
 
 It also stamps each student's round into the **Round** column of `scores.xlsx`, adding the column if it isn't there. One workbook holds the whole class, and that column is how you see who was graded when.
 
-It refuses to build the zip while any document contradicts itself, since that zip is what reaches students.
-
-The upload artifacts are snapshots. Any later edit to a document or a score means running this again — tell the user that, since they will keep editing after the first pass.
+A later edit to a document means finalizing again. Tell the user that, since they will keep editing after the first pass; only what changed goes to Canvas the second time.
 
 ### Sending to Canvas
 
-For a Canvas course, the upload artifacts are replaced by a push. After `sync_scores.py --apply`, run it as a dry run:
+After `sync_scores.py --apply`, run the push as a dry run:
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/skills/homework-grader/scripts/canvas_push.py" <assignment>
+python "$GT/canvas_push.py" <assignment>
 ```
 
-It sends nothing. For each student the latest round graded, it lists the score from their feedback document, what Canvas holds now, whether Canvas marked the work late, and whether it would send the score, the document, or both. `--round N` or `--round all` widens it, as in `sync_scores.py`.
+It sends nothing. For each student the latest round graded, it lists the score from their feedback document, what Canvas holds now, whether Canvas marked the work late, and whether it would send the score, the document, or both. `--round N` picks an earlier round, and `--round all` covers everyone.
 
 **Show the user that list and ask before sending** — "Send these 12 scores and feedback documents to Canvas?" Then, only on a clear yes in that same exchange:
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/skills/homework-grader/scripts/canvas_push.py" <assignment> --send
+python "$GT/canvas_push.py" <assignment> --send
 ```
 
 Treat "finalize" as a request to reconcile, and ask about sending separately every time, since sending puts numbers in students' gradebooks. "push 01_head" or "send the grades to Canvas" means: reconcile if needed, run the dry run, show it, and ask.
@@ -487,7 +470,7 @@ Triggered by "debrief 01_head", "how did the class do", "where did students stru
 ### Get the numbers first
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/skills/homework-grader/scripts/debrief_stats.py" <assignment>
+python "$GT/debrief_stats.py" <assignment>
 ```
 
 Per rubric item: mean, share of points lost, and the thing the debrief turns on — whether the strong students missed it too. An item that costs real points but that the top half missed about as often as the bottom half is not measuring understanding, and the instruction is the first suspect. One that tracks the rest of the score is genuinely hard.
@@ -662,9 +645,9 @@ cell.value = f'=AVERAGE({col}{first_data_row}:{col}{last_data_row})/{max_pts}*10
 cell.number_format = '0.0"%"'
 ```
 
-Recalculate after creating: `python "${CLAUDE_PLUGIN_ROOT}/skills/homework-grader/scripts/recalc.py" scores.xlsx`
+Set `wb.calculation.fullCalcOnLoad = True` before saving, so Excel computes the totals when the instructor opens the file. Nothing in the pipeline reads the computed values; it adds up the rubric cells, so those must hold plain numbers.
 
-Phase 5 rewrites this file and recalculates it again, so the identity columns matter: put the masked code in the **Net ID** column and leave First Name and Last Name empty. `unmask` fills them from the crosswalk.
+Phase 5 rewrites this file, so the identity columns matter: put the masked code in the **Net ID** column and leave First Name and Last Name empty. `unmask` fills them from the crosswalk.
 
 Keep one rubric column per rubric item, in the same order the feedback document's summary table lists them. `sync_scores.py` pairs the two up by position, so a column that doesn't correspond to a rubric row breaks the reconciliation.
 
@@ -705,42 +688,43 @@ Before handing the batch over for review:
 - [ ] Nothing outside `TO_GRADE.txt` was regraded
 - [ ] `scores.xlsx` holds every student across all batches, with statistics and formatting
 - [ ] Feedback documents pass validation
-- [ ] `scores.xlsx` formulas recalculated
 - [ ] `sync_scores.py` (no `--apply`) reports no drift and no self-contradicting document
 - [ ] No cascading penalty violations — review anyone who lost points in multiple related areas
 - [ ] Variable inputs accounted for — no false deductions from different input choices
 - [ ] Every deduction includes a teaching explanation, not just "wrong"
 - [ ] Resubmissions reported with both timestamps, and whose earlier feedback was replaced
-- [ ] Canvas course: no deduction for lateness anywhere — Canvas applies its own late policy
+- [ ] No deduction for lateness anywhere — Canvas applies the course's late policy
 - [ ] `work/decisions.md` records the judgment calls this round made
 - [ ] Every file you generated is under `work/` — **run the Phase 0 preflight again and confirm both repos are still clean**
 
-The upload artifacts, or the Canvas send, come after the user's review, from Phase 6.
+The Canvas send comes after the user's review, from Phase 6.
 
 ## File Size and Format Pitfalls
 
 Grading dozens of submissions means hitting edge cases. Plan for these rather than discovering them mid-batch.
 
-### Read PDFs in Small Batches (2–3 at a time)
-Each PDF renders as full-page images — 500KB–2MB per submission against a 20MB request limit. If a parallel batch exceeds it, the **entire batch fails**, including files that were fine alone.
+### Never Open .xlsx as Text
+A workbook is zipped XML. Claude Code's Read tool fails on it with an encoding error, and in a parallel batch that failure can take sibling PDF reads down with it; `cat` in Codex prints noise.
+- Always extract via Python + openpyxl into a text summary, then grade from that
+- In Claude Code, never mix xlsx and PDF reads in the same parallel batch
+
+### Read PDFs in Small Batches (Claude Code)
+The Read tool renders each PDF as full-page images — 500KB–2MB per submission against a 20MB request limit. If a parallel batch exceeds it, the **entire batch fails**, including files that were fine alone.
 - Safe batch: 2–3 PDFs
 - Large/multi-page PDFs: one at a time
 - On a size error: retry individually, not as a smaller batch — one specific file is the problem
 
-### Never Read .xlsx with the Read Tool
-It cannot open binary xlsx and fails with an encoding error. Worse, an xlsx failure in a parallel batch can take sibling PDF reads down with it.
-- Always extract via Python + openpyxl into a text summary, then grade from that
-- Never mix xlsx and PDF reads in the same parallel batch
+In Codex the same limit shows up as too many page images viewed at once. Render at 100 dpi, and view a long submission a few pages at a time.
 
 ### Oversized Images
 High-resolution scans may exceed the pixel limit (~2000px per dimension).
-- Retry a PDF with a narrower page range (`pages="1"`)
-- For .jpg/.png, use Pillow to resize first
+- Render a PDF at a lower resolution, or read a narrower page range (`pages="1"` with Claude Code's Read tool)
+- For .jpg/.png, use Pillow to resize first, into `work/`
 - Don't assume corruption — it's almost always just too large
 
 ### Batch Strategy
 Before Phase 3, sort submissions by type:
-1. Group xlsx separately — Python only, never the Read tool
+1. Group xlsx separately — Python only
 2. Group PDFs and images — batches of 2–3
 3. Flag multi-page PDFs (>1MB usually means multiple pages) — one at a time
 4. Process simple/small files first — easy wins before edge cases

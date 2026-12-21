@@ -1,0 +1,20 @@
+{
+  "name": "grading_tools",
+  "interface": {
+    "displayName": "BYU grading tools"
+  },
+  "plugins": [
+    {
+      "name": "grading",
+      "source": {
+        "source": "local",
+        "path": "./plugins/grading"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
