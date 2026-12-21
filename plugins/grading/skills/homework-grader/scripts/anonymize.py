@@ -7,6 +7,7 @@ from their name, NetID, or any other personal information, and the crosswalk
 mapping codes back to students never leaves this machine.
 
     anonymize.py mask   <submissions_dir> [--out DIR] [--roster FILE] [--fresh]
+                        [--real-names]
     anonymize.py unmask <feedback_dir>    --roster FILE [--scores FILE]
 
 `mask` copies submissions into a working directory with student-identifying
@@ -24,6 +25,14 @@ of `masked/`, which still holds every earlier round's copies.
 
 Rounds are numbered by the submissions folder: `submissions2` is round 2, and
 is graded into `feedback2`.
+
+`--real-names` is for grading with Codex, which the university's FERPA
+agreement covers. It keeps every file's real name and content: no codes, no
+scrubbing, no redaction. The copies go to `unmasked/` instead of `masked/`,
+and the round logic is unchanged -- returning students are matched, files are
+hashed against the previous round, and TO_GRADE.txt lists what changed. The
+roster records the mode, and every later round must use the same one. It is
+refused inside Claude Code, which always grades masked copies.
 
 `--fresh` ignores an existing roster and starts the assignment over. Every
 student gets a new code, so feedback and scores from the earlier rounds no
@@ -109,6 +118,14 @@ def load_ledger(path):
         except Exception:
             pass
     return {"batches": [], "students": {}}
+
+
+MASKED, REAL_NAMES = "masked", "real_names"
+
+
+def under_claude_code():
+    """Claude Code sets CLAUDECODE in every shell it starts."""
+    return bool(os.environ.get("CLAUDECODE"))
 
 
 def new_code(used):
@@ -584,7 +601,12 @@ def mask(args):
     if not src.is_dir():
         sys.exit(f"error: no such directory: {src}")
 
-    out = (args.out or src.parent / "masked").expanduser().resolve()
+    real = bool(getattr(args, "real_names", False))
+    if real and under_claude_code():
+        sys.exit("error: --real-names is for Codex, which the FERPA agreement covers.\n"
+                 "       Claude Code grades masked copies: run this without --real-names.")
+
+    out = (args.out or src.parent / ("unmasked" if real else "masked")).expanduser().resolve()
     roster_path = (args.roster or src.parent / "roster.json").expanduser().resolve()
     ledger_path = (args.ledger or src.parent / "ledger.json").expanduser().resolve()
 
@@ -598,6 +620,18 @@ def mask(args):
             prior = {s["netid"].lower(): s for s in doc.get("students", [])}
         except Exception as exc:
             sys.exit(f"error: could not read {roster_path}: {exc}")
+        # Round 1 fixes the mode. Mixing them would give one assignment masked
+        # copies for some students and real names for others, under two
+        # naming schemes that later rounds could not match up.
+        was = doc.get("mode", MASKED)
+        if was == REAL_NAMES and not real:
+            sys.exit("error: round 1 of this assignment kept real names (graded in "
+                     "Codex).\n       Grade the later rounds in Codex with --real-names. "
+                     "To grade it with\n       Claude Code instead, pass --fresh: every "
+                     "student is masked and graded again.")
+        if was == MASKED and real:
+            sys.exit("error: round 1 of this assignment was masked, so the later rounds "
+                     "stay masked.\n       Run this without --real-names.")
         ledger = load_ledger(ledger_path)
     incremental = bool(prior)
 
@@ -610,13 +644,15 @@ def mask(args):
     if not files:
         sys.exit(f"error: no submissions found in {src}")
 
-    check_redaction_stack(files, not args.no_redact)
+    if not real:
+        check_redaction_stack(files, not args.no_redact)
 
     # The assignment and background tell us which words this course uses, so a
     # student surnamed Wells does not get "observation wells" scrubbed out of
     # their own submission. framework.json names those files; Phase 2 writes it
     # before this runs.
-    domain = domain_words(resolve_domain_sources(src.parent, args.domain))
+    domain = (frozenset() if real else
+              domain_words(resolve_domain_sources(src.parent, args.domain)))
 
     # code -> {masked filename: record} from every earlier round.
     prior_files = {code: {rec["masked"]: rec for rec in st.get("files", [])}
@@ -638,8 +674,12 @@ def mask(args):
         key = netid.lower()
         is_new_student = key not in students
         if is_new_student:
+            # With real names the "code" is the student's own filename prefix,
+            # so every copy, and every feedback document named after one,
+            # carries last_first_netid as Canvas named it.
+            code = f"{last}_{first}_{netid}" if real else new_code(used)
             students[key] = {
-                "code": new_code(used), "last": last, "first": first,
+                "code": code, "last": last, "first": first,
                 "netid": netid, "files": [],
             }
         st = students[key]
@@ -676,7 +716,8 @@ def mask(args):
     renames, to_grade = [], {}
     for code, recs in batch.items():
         st = next(s for s in students.values() if s["code"] == code)
-        variants, held = name_variants(st["last"], st["first"], st["netid"], domain)
+        variants, held = ([], []) if real else name_variants(
+            st["last"], st["first"], st["netid"], domain)
         if held:
             restricted.append((code, held))
         for r in recs:
@@ -690,8 +731,9 @@ def mask(args):
             elif code not in regrade:
                 continue
             shutil.copy2(r["file"], out / r["masked"])
-            scrub_copy(out / r["masked"], variants, code, not args.no_redact,
-                       args.band, errors, unscrubbable, redacted, withheld)
+            if not real:
+                scrub_copy(out / r["masked"], variants, code, not args.no_redact,
+                           args.band, errors, unscrubbable, redacted, withheld)
         # Keep the crosswalk's file list a union across rounds -- unmask reads it.
         known = {e["masked"] for e in st["files"]}
         for r in recs:
@@ -713,6 +755,7 @@ def mask(args):
                if name not in seen.get(code, set()) and name not in renamed_away]
 
     roster = {
+        "mode": REAL_NAMES if real else MASKED,
         "source": str(src),
         "masked": str(out),
         "students": list(students.values()),
@@ -767,12 +810,12 @@ def mask(args):
         todo.write_text("")
 
     # ---- report ----
-    print(f"\nRound {rnd}: masked "
+    print(f"\nRound {rnd}: {'copied, real names kept,' if real else 'masked'} "
           f"{sum(len(v) for v in batch.values()) - len(withheld)} file(s) for "
           f"{len(batch)} student(s) from {src.name}/")
-    print(f"  masked copies : {out}")
-    print(f"  crosswalk     : {roster_path}  (mode 600)")
-    print(f"  ledger        : {ledger_path}\n")
+    print(f"  {'copies' if real else 'masked copies':<14}: {out}")
+    print(f"  {'roster' if real else 'crosswalk':<14}: {roster_path}  (mode 600)")
+    print(f"  {'ledger':<14}: {ledger_path}\n")
 
     def show(header, rows, note=None):
         if not rows:
@@ -855,7 +898,11 @@ def mask(args):
         print(f"  per round, so the user reads only what this round produced.")
     else:
         print("  Nothing to grade: every file in this batch was graded in an earlier round.")
-    print("  Grade the masked copies. Do not commit the crosswalk to git.\n")
+    if real:
+        print("  Grade the copies in unmasked/. They carry real names: grade them in Codex")
+        print("  only. Do not commit the roster or the ledger to git.\n")
+    else:
+        print("  Grade the masked copies. Do not commit the crosswalk to git.\n")
     return 1 if (unparsed or errors or withheld) else 0
 
 
@@ -951,8 +998,9 @@ def unmask(args):
         m = SUBMISSION_RE.match(Path(name).stem)
         return bool(m) and m["netid"].lower() in known_netids
 
+    real = roster.get("mode") == REAL_NAMES
     renamed, orphans, restored_bodies, skipped = 0, [], 0, 0
-    for f in sorted(fb.iterdir()):
+    for f in ([] if real else sorted(fb.iterdir())):
         if not f.is_file() or skip(f):
             continue
         m = re.match(r"^(S-[0-9A-F]{6})_(.*)$", f.name)
@@ -978,13 +1026,16 @@ def unmask(args):
             elif hits:
                 restored_bodies += 1
 
-    print(f"\nRestored {renamed} feedback file(s) in {fb}")
+    if real:
+        print(f"\nThis assignment kept real names, so {fb.name}/ has nothing to restore.")
+    else:
+        print(f"\nRestored {renamed} feedback file(s) in {fb}")
     if restored_bodies:
         print(f"  and replaced the code inside {restored_bodies} document body/bodies")
     if skipped:
         print(f"  ({skipped} already carried real names from an earlier round -- left alone)")
 
-    if args.scores:
+    if args.scores and not real:
         scores = args.scores.expanduser().resolve()
         try:
             import openpyxl
@@ -1069,6 +1120,9 @@ def main():
                    help="percent of page height to black out on scans (default: 6)")
     m.add_argument("--no-redact", action="store_true",
                    help="copy scans through untouched instead of redacting the header band")
+    m.add_argument("--real-names", action="store_true",
+                   help="Codex only: keep real names and content, into unmasked/ "
+                        "(refused inside Claude Code)")
     m.set_defaults(func=mask)
 
     u = sub.add_parser("unmask", help="restore real names to generated feedback")

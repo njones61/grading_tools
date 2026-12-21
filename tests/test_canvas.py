@@ -51,9 +51,10 @@ def do_pull(fake, adir):
     return canvas_pull.pull(client(fake), CFG, fake.assignments[AID], adir)
 
 
-def do_mask(folder):
+def do_mask(folder, real_names=False):
     args = Namespace(submissions_dir=folder, out=None, roster=None, ledger=None,
-                     fresh=False, domain=None, band=6.0, no_redact=False)
+                     fresh=False, domain=None, band=6.0, no_redact=False,
+                     real_names=real_names)
     return anonymize.mask(args)
 
 
@@ -513,3 +514,83 @@ def test_finalize_writes_the_workbook_and_nothing_else(tmp_path, monkeypatch, ca
     assert ws["D4"].value == 12 and ws["F4"].value == "=SUM(D4:E4)"
     assert wb.calculation.fullCalcOnLoad
     assert sorted(p.name for p in adir.rglob("*")) == before
+
+
+# --------------------------------------------------------------------------- #
+# Real names: Codex grades the pulled files without the crosswalk.
+# --------------------------------------------------------------------------- #
+def two_rounds(fake, adir, real_names):
+    fake.submit(AID, 101, [("hw1.py", b"print(1)")], "2027-01-15T06:00:00Z")
+    fake.submit(AID, 102, [("a.py", b"a = 1")], "2027-01-15T07:00:00Z")
+    do_pull(fake, adir)
+    assert do_mask(adir / "submissions1", real_names=real_names) == 0
+    fake.submit(AID, 101, [("hw1-1.py", b"print(2)")], "2027-01-17T09:00:00Z")
+    fake.submit(AID, 103, [("cal.py", b"c = 1")], "2027-01-18T09:00:00Z")
+    do_pull(fake, adir)
+
+
+def test_real_names_keeps_the_round_logic(fake, tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    adir = tmp_path / "01_head"
+    two_rounds(fake, adir, real_names=True)
+    assert do_mask(adir / "submissions2", real_names=True) == 0
+
+    # Copies under the names Canvas gave them, byte for byte: nothing scrubbed.
+    copies = adir / "unmasked"
+    assert not (adir / "masked").exists()
+    assert (copies / "Avery_Ann_aaa11_hw1.py").read_bytes() == b"print(2)"
+    assert (copies / "Brooks_Ben_bbb22_a.py").read_bytes() == b"a = 1"
+    # Round 2 grades Ann's resubmission and Cal, and leaves Ben alone.
+    todo = (copies / "TO_GRADE.txt").read_text().split()
+    assert todo == ["Avery_Ann_aaa11_hw1.py", "Cruz_Cal_ccc33_cal.py"]
+    led = json.loads((adir / "ledger.json").read_text())
+    change = {r["masked"]: r["change"] for st in led["students"].values() for r in st["files"]}
+    assert change == {"Avery_Ann_aaa11_hw1.py": "resubmitted",
+                      "Brooks_Ben_bbb22_a.py": "unchanged",
+                      "Cruz_Cal_ccc33_cal.py": "new"}
+    roster = json.loads((adir / "roster.json").read_text())
+    assert roster["mode"] == "real_names"
+
+
+def test_real_names_is_refused_inside_claude_code(fake, tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    adir = tmp_path / "01_head"
+    fake.submit(AID, 101, [("hw1.py", b"print(1)")], "2027-01-15T06:00:00Z")
+    do_pull(fake, adir)
+    with pytest.raises(SystemExit, match="Claude Code grades masked copies"):
+        do_mask(adir / "submissions1", real_names=True)
+    assert not (adir / "unmasked").exists() and not (adir / "roster.json").exists()
+
+
+@pytest.mark.parametrize("first, later, message", [
+    (True, False, "kept real names"),
+    (False, True, "stay masked"),
+])
+def test_round_one_fixes_the_mode(fake, tmp_path, monkeypatch, first, later, message):
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    adir = tmp_path / "01_head"
+    two_rounds(fake, adir, real_names=first)
+    with pytest.raises(SystemExit, match=message):
+        do_mask(adir / "submissions2", real_names=later)
+
+
+def test_unmask_under_real_names_only_writes_the_summary(fake, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    adir = tmp_path / "01_head"
+    fake.submit(AID, 101, [("hw1.py", b"print(1)")], "2027-01-15T06:00:00Z")
+    do_pull(fake, adir)
+    assert do_mask(adir / "submissions1", real_names=True) == 0
+
+    fb = adir / "feedback1"
+    fb.mkdir()
+    doc = fb / "Avery_Ann_aaa11_hw1_FEEDBACK.docx"
+    write_feedback(doc, [("Part 1", 15, 12), ("Part 2", 15, 15)])
+    write_scores(adir / "scores.xlsx", [("aaa11", 12, 15, 1)])
+    before = (doc.read_bytes(), (adir / "scores.xlsx").read_bytes())
+
+    args = Namespace(feedback_dir=fb, roster=adir / "roster.json",
+                     scores=adir / "scores.xlsx")
+    assert anonymize.unmask(args) == 0
+    assert (doc.read_bytes(), (adir / "scores.xlsx").read_bytes()) == before
+    summary = (adir / "round1_summary.txt").read_text()
+    assert "Avery, Ann (aaa11)" in summary and "nothing to restore" in capsys.readouterr().out

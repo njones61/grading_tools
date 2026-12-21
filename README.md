@@ -14,7 +14,9 @@ Every course uses Canvas from Winter 2027. The grader pulls submissions through 
 
 ### Codex or Claude Code
 
-The university's Codex license is FERPA-compliant, so grade with Codex. Sign in with the account that license covers (`codex login`). Claude Code runs the identical skill; use it for grading only under an account a FERPA agreement covers. Either way, the grader replaces names with codes before it reads anyone's work (Phase 2.5).
+Both run the identical skill, and they differ in how they handle names. Claude Code grades masked copies, as the tool always has: before it reads anyone's work, each student's name becomes a random code, and the names come back once grading is done (the crosswalk, Phase 2.5). Codex runs under the university's FERPA-compliant license, so it grades the files under the students' real names, and the masking and the redaction of scans are skipped. Sign in to Codex with the account that license covers (`codex login`).
+
+Round 1 fixes the choice for the assignment. One started in Claude Code stays masked even if Codex grades its later rounds; one started in Codex can move to Claude Code only by regrading the whole class masked.
 
 ---
 
@@ -219,7 +221,7 @@ codex --profile grading      # or: claude
 grade 01_head
 ```
 
-The skill runs the workflow: sync check, pull from Canvas, assemble the assignment and key, de-identify, grade, generate feedback, restore names. It stops there, with everything ready for you to read. Grades go out after your review, in step 4.
+The skill runs the workflow: sync check, pull from Canvas, assemble the assignment and key, de-identify (Claude Code only), grade, generate feedback, restore names. It stops there, with everything ready for you to read. Grades go out after your review, in step 4.
 
 The pull puts each student's latest attempt, every file in it, into a numbered folder:
 
@@ -400,8 +402,11 @@ Maps the rubric, works out what to check for each item, writes the checker scrip
 ### Phase 2.5 — De-identify
 
 ```bash
-python "$GT/anonymize.py" mask ~/grading/ce544/2027-winter/01_head/submissions1
+python "$GT/anonymize.py" mask ~/grading/ce544/2027-winter/01_head/submissions1                 # Claude Code
+python "$GT/anonymize.py" mask --real-names ~/grading/ce544/2027-winter/01_head/submissions1    # Codex
 ```
+
+Under Codex, `--real-names` copies the files into `unmasked/` as Canvas named them, with nothing scrubbed or redacted, and does the round-to-round diffing described below. `mask` refuses `--real-names` inside Claude Code, which it recognizes by the `CLAUDECODE` variable Claude Code sets in its shell. The rest of this section is the masked run.
 
 Each student gets a random opaque code (`S-7F3A2B`). Names and NetIDs are scrubbed from spreadsheet cells, document text, and notebook content. The crosswalk lands in `roster.json` at mode 600. Grading then runs against `masked/`, never `submissions1/`.
 
@@ -435,7 +440,7 @@ It:
 3. turns codes in `scores.xlsx` into NetIDs and fills the First/Last Name columns
 4. writes `round<N>_summary.txt` — who this round covered, and whose grade is being corrected rather than posted for the first time
 
-Safe to run again on a later round: documents restored earlier are recognized and left alone.
+Safe to run again on a later round: documents restored earlier are recognized and left alone. Under Codex there is nothing to restore, so it only writes the summary.
 
 ### Phase 6 — Reconcile and send after your review
 
@@ -519,7 +524,7 @@ Tier 3 is deliberately not per-course: CCE 270 and CE 544 both assign Python, an
 ## Rules That Do Not Bend
 
 - **Student submissions and feedback never go in a git repo.** They are FERPA-protected education records and live only in the grading workspace.
-- **Grade only with an agent a FERPA agreement covers** — Codex under the university license, signed in with that account.
+- **Claude Code grades masked copies only.** Real names go to Codex, under the university license and signed in with that account, and to no other agent.
 - **`roster.json` is never shared or committed.** It maps codes back to real students; it is the one file that re-identifies everything. `canvas.json` ties the same students to their Canvas ids and gets the same care.
 - **The Canvas token stays in `~/.config/canvas/token`.** Not in a repo, a URL, a script, or a message.
 - **Never pull over uncommitted changes.** The preflight refuses to, and so should you.

@@ -1,7 +1,7 @@
 ---
 name: homework-grader
 description: |
-  **Homework Grading Assistant**: Grades student homework for a college course on Canvas. Pulls an assignment's submissions from Canvas, de-identifies them, grades them against the rubric and answer key in the course's paired content and instructor repos, and writes a feedback .docx per student plus scores.xlsx in a grading workspace outside both repos. Use for "grade 01_head", "grade the homework", "grade these", or any request to score student work against a rubric. Each of these also runs on its own: "pull 01_head" (fetch submissions only); "finalize 01_head", "sync the scores", "I'm done reviewing", "I changed some scores" (rebuild scores.xlsx from the reviewed feedback documents, then offer to send to Canvas); "push 01_head", "send the grades to Canvas"; "debrief 01_head", "how did the class do", "what should I fix before next year". Works for any course whose instructor repo has a course.yml (CE 544, CE 547, CCE 270).
+  **Homework Grading Assistant**: Grades student homework for a college course on Canvas. Pulls an assignment's submissions from Canvas, de-identifies them under Claude Code (Codex grades under real names), grades them against the rubric and answer key in the course's paired content and instructor repos, and writes a feedback .docx per student plus scores.xlsx in a grading workspace outside both repos. Use for "grade 01_head", "grade the homework", "grade these", or any request to score student work against a rubric. Each of these also runs on its own: "pull 01_head" (fetch submissions only); "finalize 01_head", "sync the scores", "I'm done reviewing", "I changed some scores" (rebuild scores.xlsx from the reviewed feedback documents, then offer to send to Canvas); "push 01_head", "send the grades to Canvas"; "debrief 01_head", "how did the class do", "what should I fix before next year". Works for any course whose instructor repo has a course.yml (CE 544, CE 547, CCE 270).
 ---
 
 # Homework Grading Skill
@@ -16,7 +16,9 @@ Grading is tedious and error-prone done by hand, but doing it *well* requires ge
 
 Every command below runs a script from the `scripts/` folder beside this SKILL.md. `$GT` stands for that folder's absolute path: the directory this file was loaded from, plus `/scripts`. Shell variables do not carry from one command to the next, so write the full path into each command, or begin each one with `GT=<path>;`.
 
-The skill runs under Claude Code and under Codex. Everything below applies to both, apart from two differences.
+The skill runs under Claude Code and under Codex. Everything below applies to both, apart from three differences.
+
+**Names.** Under Claude Code every student is masked: names become codes before you read anything, and come back in Phase 5. Codex runs under the university's FERPA agreement, so under Codex you grade the files under the students' real names (`mask --real-names` in Phase 2.5). Know which agent you are, and follow the matching instructions wherever a phase gives two.
 
 **The Codex sandbox.** Codex runs commands in a sandbox. The `grading` profile in the README lets it write to the grading workspace and reach the course's Canvas host and Canvas's file storage. It blocks anything else until the user approves it. The Phase 0 preflight is the one step that always needs approval, because it fetches both repos from GitHub and writes to their `.git` folders. Request escalation for it up front, with a justification such as "Fetch both course repos from GitHub to check the rubric and key are current?". If a Canvas pull or push fails on a blocked host, request escalation for that command and name the host in the justification. Never copy student work to a place the sandbox allows as a way around it.
 
@@ -45,8 +47,9 @@ Every assignment gets one folder, and it has a fixed shape:
 ├── submissions2/         a later pull -- late work, resubmissions
 ├── feedback2/            what round 2 graded -- the only docs to review
 ├── round2_summary.txt    who round 2 covered, and who already had a grade
-├── masked/               de-identified copies you actually grade
+├── masked/               Claude Code: de-identified copies you actually grade
 │   └── TO_GRADE.txt      what this round needs; ignore the rest
+├── unmasked/             Codex: the same, under real names
 ├── work/                 everything you generate to do the grading
 │   ├── framework.json    the rubric map -- reused by later rounds
 │   ├── grade_*.py        the checker script
@@ -54,7 +57,7 @@ Every assignment gets one folder, and it has a fixed shape:
 │   ├── grading_results.json
 │   └── decisions.md      judgment calls, so round two matches round one
 ├── scores.xlsx           the whole class, every round
-├── roster.json           the crosswalk (mode 600)
+├── roster.json           the crosswalk, or under Codex the roster (mode 600)
 ├── ledger.json           per-code hashes, timestamps, grading status
 └── canvas.json           Canvas user ids, attempts, what was sent (mode 600)
 ```
@@ -282,19 +285,31 @@ That records the commit each source file is currently at, which is what the Phas
 
 Also start `work/decisions.md`, and append to it every time you make a judgment call the rubric does not settle — an approach you accepted as a valid alternative, how much partial credit a particular wrong turn earned, a units convention you let pass. That file is what keeps the late batch consistent with the first one, and it is the thing a script cannot reconstruct. When the same decision comes up in a second assignment, it has outgrown this file: move it to `key.md` or `grading_guide.md`.
 
-## Phase 2.5: De-identify Submissions
+## Phase 2.5: Prepare the Copies to Grade
 
-Student work is FERPA-protected. Before grading, replace student identities with opaque codes, so the graded material carries no names or NetIDs:
+Point `mask` at the newest `submissions<N>` folder — `submissions1` the first time, `submissions2` for a later pull.
 
-Point it at the newest `submissions<N>` folder — `submissions1` the first time, `submissions2` for a later pull:
+**Claude Code: de-identify.** Student work is FERPA-protected. Replace student identities with opaque codes, so the graded material carries no names or NetIDs:
 
 ```bash
 python "$GT/anonymize.py" mask <grading_workspace>/<term>/<assignment>/submissions2
 ```
 
-This copies submissions to `masked/` with names replaced by random codes (`S-7F3A2B`), scrubs names out of spreadsheet cells, document text, and notebook content, and writes `roster.json` — the crosswalk — at mode 600.
+This copies submissions to `masked/` with names replaced by random codes (`S-7F3A2B`), scrubs names out of spreadsheet cells, document text, and notebook content, and writes `roster.json` — the crosswalk — at mode 600. Then **grade the `masked/` directory, not `submissions/`.**
 
-Then **grade the `masked/` directory, not `submissions/`.**
+The crosswalk is not optional under Claude Code. The instructor's rule is that Claude grades only masked copies, so if someone asks you to skip it, tell them to grade the assignment in Codex instead. `mask` refuses `--real-names` inside Claude Code.
+
+**Codex: real names.**
+
+```bash
+python "$GT/anonymize.py" mask --real-names <grading_workspace>/<term>/<assignment>/submissions2
+```
+
+This copies the files to `unmasked/` exactly as Canvas named them and exactly as the students wrote them: no codes, no scrubbing, no redaction. It does everything else the masked run does — matches returning students, hashes each file against the last round, and writes `TO_GRADE.txt` and `ledger.json` — so the rest of this section applies, apart from the scrubbing and redaction reports, which do not occur. Grade the `unmasked/` directory.
+
+Round 1 fixes the mode for the whole assignment. If `mask` refuses because an earlier round used the other mode, tell the user what it said. An assignment started under Claude Code stays masked in Codex: run it without `--real-names`. One started in Codex can only move to Claude Code by starting over with `--fresh`.
+
+The rest of this section describes the masked run.
 
 ### Later pulls
 
@@ -335,15 +350,14 @@ Text scrubbing works from the roster, which holds the *legal* name. It covers co
 
 Never open `roster.json` unless you are running `unmask`. Never copy it, quote its contents, or write student names into feedback while grading — the feedback documents are written against codes and get real names back in Phase 5.
 
-If the user explicitly says to skip de-identification, that's their call as the data steward — proceed with the real filenames and don't re-litigate it.
 
 ## Phase 3: Grade Each Submission
 
-Grade exactly the files `masked/TO_GRADE.txt` lists, in `<grading_workspace>/<term>/<assignment>/masked/`. On a first round that is everything; on a later one it is the new and changed work, and the rest of `masked/` is already graded. Regrading a student whose work has not changed wastes the round and risks handing them a different score for the same submission.
+Grade exactly the files `TO_GRADE.txt` lists, in `<grading_workspace>/<term>/<assignment>/masked/` (or `unmasked/` under Codex). On a first round that is everything; on a later one it is the new and changed work, and the rest of the folder is already graded. Regrading a student whose work has not changed wastes the round and risks handing them a different score for the same submission.
 
-Masked filenames are `S-XXXXXX_userfilename.ext`. Use the code as the student's identity throughout grading — in your notes, in the feedback documents, and in `scores.xlsx`.
+Masked filenames are `S-XXXXXX_userfilename.ext`. Use the code as the student's identity throughout grading — in your notes, in the feedback documents, and in `scores.xlsx`. Under Codex the filenames are `last_first_netid_userfilename.ext`, and the NetID is the identity.
 
-`ledger.json` carries each file's hash, submission time and grading status, keyed by code and holding no names. Read it freely. `roster.json` stays closed until Phase 5.
+`ledger.json` carries each file's hash, submission time and grading status. In a masked run it is keyed by code and holds no names. Read it freely. `roster.json` stays closed until Phase 5.
 
 For each submission:
 
@@ -355,8 +369,8 @@ For each submission:
 
 Write into the workspace, never into a repo:
 
-- **Feedback documents** — one `.docx` per student in `<assignment>/feedback<N>/`, where N is the round `mask` reported, named `S-XXXXXX_<userfilename>_FEEDBACK.docx`
-- **Score summary** — one `scores.xlsx` in `<assignment>/`, with codes in the identity column
+- **Feedback documents** — one `.docx` per student in `<assignment>/feedback<N>/`, where N is the round `mask` reported, named for the copy you graded plus `_FEEDBACK.docx`: `S-XXXXXX_<userfilename>_FEEDBACK.docx` when masked, `last_first_netid_<userfilename>_FEEDBACK.docx` under Codex. Under Codex, put the student's name and NetID in the document as `First Last (netid)`.
+- **Score summary** — one `scores.xlsx` in `<assignment>/`, with codes in the identity column when masked, and NetIDs and names under Codex
 
 Nothing goes to Canvas here. Every document gets reviewed before it goes out, and Phase 6 sends the reviewed versions.
 
@@ -371,7 +385,7 @@ Then let Phase 6 reconcile — it will tell you if a row and its document disagr
 
 ## Phase 5: Restore Identities
 
-Once the feedback and scores are final, put the real names back so they can go to Canvas:
+Once the feedback and scores are final, put the real names back so they can go to Canvas. Under Codex there are none to put back, and the same command only writes the round summary described below:
 
 ```bash
 python "$GT/anonymize.py" unmask <assignment>/feedback<N> \
@@ -558,7 +572,7 @@ Assignments often ask students to leave their name off the work so it can be gra
 
 The instruction exists to protect the student, not to create an obligation they can fail. Penalizing it turns a courtesy into a trap, and the points would have to come out of a rubric item that is measuring something else.
 
-Keep grading against the code. Never write the name you saw into the feedback document, your working notes, or `scores.xlsx` — Phase 5 restores identities from the crosswalk, and a name typed in by hand survives de-identification without being tracked.
+In a masked run, keep grading against the code. Never write the name you saw into the feedback document, your working notes, or `scores.xlsx` — Phase 5 restores identities from the crosswalk, and a name typed in by hand survives de-identification without being tracked.
 
 ### Account for Variable Inputs
 Always read the student's actual inputs and compute expected outputs from those. Never penalize a student for choosing a different dropdown option than the key shows.
@@ -647,7 +661,7 @@ cell.number_format = '0.0"%"'
 
 Set `wb.calculation.fullCalcOnLoad = True` before saving, so Excel computes the totals when the instructor opens the file. Nothing in the pipeline reads the computed values; it adds up the rubric cells, so those must hold plain numbers.
 
-Phase 5 rewrites this file, so the identity columns matter: put the masked code in the **Net ID** column and leave First Name and Last Name empty. `unmask` fills them from the crosswalk.
+Phase 5 rewrites this file, so the identity columns matter: put the masked code in the **Net ID** column and leave First Name and Last Name empty. `unmask` fills them from the crosswalk. Under Codex, fill all three from the filename (`last_first_netid_...`); Phase 5 leaves them alone.
 
 Keep one rubric column per rubric item, in the same order the feedback document's summary table lists them. `sync_scores.py` pairs the two up by position, so a column that doesn't correspond to a rubric row breaks the reconciliation.
 
