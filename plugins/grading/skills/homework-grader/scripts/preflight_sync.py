@@ -9,10 +9,9 @@ if either is behind, the whole class is graded against the wrong thing --
 silently.
 
 The tools can be missing. Every one of them is otherwise discovered late, and
-two of them fail in ways that resemble success: without the redaction stack a
+the redaction stack fails in a way that resembles success: without it a
 scanned submission is copied through with the student's handwritten name
-still on it, and without LibreOffice every Total in scores.xlsx comes out
-blank at Phase 5, once the class has already been graded.
+still on it.
 
 Both are checked here, dependencies first, and either one stops the run.
 
@@ -209,8 +208,13 @@ def main():
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             from check_deps import check as check_tools, report as report_tools
             canvas = course.get("canvas") if isinstance(course.get("canvas"), dict) else {}
-            missing = check_tools(course.get("grading_workspace"), course.get("lms"),
-                                  canvas.get("token_file"))
+            missing = check_tools(course.get("grading_workspace"), canvas.get("token_file"))
+            if not course.get("canvas"):
+                missing.append({
+                    "name": "canvas: block in course.yml", "phase": "0.5",
+                    "install": "add host and course_id under canvas: (see the README, "
+                               "setup step 5)",
+                    "why": "names the Canvas course to pull submissions from"})
         except ImportError:
             missing = [{"name": "check_deps.py", "install": "reinstall the plugin",
                         "why": "could not be imported", "phase": "0"}]

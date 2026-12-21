@@ -4,22 +4,20 @@
     canvas_pull.py <instructor_repo> <assignment_key> [--term TERM] [--dest DIR]
                    [--assignment-id ID]
 
-The Canvas counterpart of downloading from Learning Suite. Every student's
-current submission (their latest attempt, every file in it) lands in the next
-numbered `submissions<N>/` folder of the assignment, named the way Learning
-Suite names its downloads:
+Every student's current submission (their latest attempt, every file in it)
+lands in the next numbered `submissions<N>/` folder of the assignment, named
 
     last_first_netid_theirfilename.ext
 
-so `anonymize.py mask` and everything after it runs unchanged. Each file's
-modification time is set to the Canvas submission time, which is where mask
-reads its timestamps from.
+which is the form `anonymize.py mask` parses. Each file's modification time is
+set to the Canvas submission time, which is where mask reads its timestamps
+from.
 
-Like a Learning Suite download, a later pull holds the whole class rather than
-the difference: mask hashes every file against the previous round and grades
-only what changed, so an unchanged student is reported UNCHANGED instead of
-MISSING. Files already pulled are copied from the earlier folder rather than
-downloaded again, so their bytes, and their hashes, are identical.
+A later pull holds the whole class rather than the difference: mask hashes
+every file against the previous round and grades only what changed, so an
+unchanged student is reported UNCHANGED instead of MISSING. Files already
+pulled are copied from the earlier folder rather than downloaded again, so
+their bytes, and their hashes, are identical.
 
   * Nothing new on Canvas since the last pull: no folder is created.
   * The newest folder has been neither masked nor graded: it is replaced in

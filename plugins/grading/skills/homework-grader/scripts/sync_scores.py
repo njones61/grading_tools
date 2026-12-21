@@ -1,27 +1,22 @@
 #!/usr/bin/env python3
-"""Reconcile scores.xlsx and the upload artifacts with the feedback documents.
+"""Reconcile scores.xlsx with the feedback documents.
 
-    sync_scores.py <assignment_dir> [--apply] [--fix-totals] [--zip] [--round N]
+    sync_scores.py <assignment_dir> [--apply] [--fix-totals]
 
 The feedback document is what the student reads, so the number in it is the
 number that has to reach the gradebook. This treats the feedback folders as
-the source of truth and derives everything else from them: you edit a document
-during review, run this, and scores.xlsx and scores_upload<N>.csv follow.
-Nothing is transcribed by hand, so nothing drifts.
+the source of truth and derives scores.xlsx from them: you edit a document
+during review, run this, and the workbook follows. canvas_push.py then sends
+each document and its score. Nothing is transcribed by hand, so nothing drifts.
 
 Without --apply it only reports. With --apply it writes the document scores
 into scores.xlsx in place -- leaving the =SUM() formulas, the conditional
-formatting and the statistics rows exactly as they are -- recalculates, and
-writes the upload CSV. --zip also packages the reviewed documents for the
-Learning Suite batch upload.
+formatting and the statistics rows exactly as they are -- and stamps each
+student's round.
 
-Feedback folders are numbered to match the downloads they came from:
-submissions1 is graded into feedback1 and uploaded as scores_upload1.csv,
-submissions2 into feedback2, and so on. scores.xlsx covers the whole class, so
-reconciling it reads every round; the upload artifacts are per-round, and cover
-only the students that round graded. Importing the whole class again on a late
-batch would overwrite any score adjusted inside Learning Suite since. --round
-picks a different round, and --round all exports everyone.
+Feedback folders are numbered to match the pulls they came from: submissions1
+is graded into feedback1, submissions2 into feedback2, and so on. scores.xlsx
+covers the whole class, so reconciling it reads every round.
 
 When a student appears in two rounds -- they resubmitted -- the later document
 is the score, and the earlier one is reported as superseded.
@@ -221,10 +216,10 @@ ROUND_DIR = re.compile(r"^feedback[_-]?(\d+)?$")
 def round_dirs(root):
     """Every feedback folder for this assignment, oldest round first.
 
-    Folders pair up by number: submissions1 is graded into feedback1 and
-    uploaded as scores_upload1.csv, submissions2 into feedback2, and so on.
-    One number, the same meaning everywhere, so a folder's name tells you which
-    download it came from and which documents still need reading.
+    Folders pair up by number: submissions1 is graded into feedback1,
+    submissions2 into feedback2, and so on. One number, the same meaning
+    everywhere, so a folder's name tells you which pull it came from and which
+    documents still need reading.
     """
     out = []
     for d in sorted(root.iterdir()):
@@ -234,10 +229,6 @@ def round_dirs(root):
         if m:
             out.append((int(m.group(1) or 1), d))
     return sorted(out)
-
-
-def csv_name(rnd):
-    return f"scores_upload{rnd}.csv"
 
 
 ROUND_HEADER = "Round"
@@ -313,22 +304,27 @@ def load_scores(path, data_only=False):
                     "total_col": total_col, "rubric_cols": rubric_cols, "rows": rows}
 
 
+def save_scores(wb, path):
+    """Save a workbook so whatever opens it next recomputes every formula.
+
+    openpyxl writes formulas with no cached values. Excel and Numbers
+    recalculate on open when the workbook asks them to, which this sets, so the
+    Total column and the statistics rows fill in for whoever reads the file.
+    Nothing in the pipeline reads those cached values: it sums the rubric cells.
+    """
+    wb.calculation.fullCalcOnLoad = True
+    wb.save(path)
+
+
 def main():
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("assignment_dir", type=Path,
                     help="the assignment folder holding feedback/ and scores.xlsx")
     ap.add_argument("--apply", action="store_true",
-                    help="write the document scores into scores.xlsx and rebuild the CSV")
+                    help="write the document scores into scores.xlsx")
     ap.add_argument("--fix-totals", action="store_true",
                     help="rewrite each document's two totals from its own Earned column")
-    ap.add_argument("--zip", action="store_true",
-                    help="also package the reviewed documents for the batch upload")
-    ap.add_argument("--force", action="store_true",
-                    help="package even documents that contradict themselves")
-    ap.add_argument("--round", default=None,
-                    help="which round's upload artifacts to build: a number, or "
-                         "'all' for the whole class (default: the latest round)")
     ap.add_argument("--scores", type=Path, help="scores.xlsx (default: <dir>/scores.xlsx)")
     ap.add_argument("--feedback", type=Path,
                     help="one feedback dir (feedback1, feedback2, ...) instead of "
@@ -350,7 +346,7 @@ def main():
         sys.exit(f"error: no feedback directory under {root}")
 
     # scores.xlsx covers the whole class, so reconciling it means reading every
-    # round. The upload artifacts are per-round, and built further down.
+    # round.
     docs = [(rnd, f) for rnd, d in rounds for f in sorted(d.iterdir())
             if f.suffix.lower() == ".docx" and not f.name.startswith("~$")]
     if not docs:
@@ -425,21 +421,6 @@ def main():
             drift.append((key, seen[key], diffs))
 
     orphan_rows = sorted(set(layout["rows"]) - set(parsed))
-
-    # ---- which round gets the upload artifacts ----
-    latest = max(doc_round.values()) if doc_round else 1
-    if args.round in (None, "", "latest"):
-        target = latest
-    elif str(args.round).lower() == "all":
-        target = None
-    else:
-        try:
-            target = int(args.round)
-        except ValueError:
-            sys.exit(f"error: --round takes a number or 'all', not {args.round!r}")
-        if target not in dict((r, d) for r, d in rounds):
-            sys.exit(f"error: no feedback folder for round {target}")
-    by_round = {r: d for r, d in rounds}
 
     # ---- report ----
     where = ", ".join(d.name for _, d in rounds)
@@ -542,49 +523,10 @@ def main():
         print(f"  Stamped the round on {stamped} student row(s)")
 
     if written:
-        wb.save(scores_path)
+        save_scores(wb, scores_path)
         print(f"  Wrote {written} cell(s) into {scores_path.name}")
     else:
         print(f"  {scores_path.name} needed no changes")
-
-    # The Total column is a formula, so it has no cached value until something
-    # recalculates. export_upload_csv reads exactly that cached value.
-    try:
-        from recalc import try_recalc
-        ok, err = try_recalc(scores_path)
-        print(f"  Recalculated {scores_path.name}" if ok else f"  warning: {err}")
-    except ImportError:
-        print(f"  warning: could not import recalc.py -- run it on {scores_path.name}")
-
-    # One CSV per round, holding only the students that round graded. Importing
-    # the whole class again would overwrite any score adjusted inside Learning
-    # Suite since the last upload.
-    only = None if target is None else [k for k, r in doc_round.items() if r == target]
-    out_csv = scores_path.parent / (csv_name(target) if target else "scores_upload_all.csv")
-    try:
-        from export_upload_csv import export
-        csv_path, n, skipped = export(scores_path, out=out_csv, only=only)
-        scope = "the whole class" if target is None else f"round {target}"
-        print(f"  Wrote {csv_path.name} -- {n} row(s) for {scope}")
-        for netid, why in skipped:
-            print(f"      skipped {netid}: {why}")
-    except Exception as exc:
-        print(f"  warning: could not write the upload CSV: {exc}")
-
-    if args.zip and internal and not args.force:
-        # The zip is what reaches students. A document showing two different
-        # scores for the same rubric item should not be in it.
-        print(f"  NOT PACKAGING: {len(internal)} document(s) contradict themselves and would")
-        print("  go to students that way. Fix them, or pass --force to package anyway.")
-    elif args.zip:
-        for rnd in ([target] if target else sorted(by_round)):
-            try:
-                from package_feedback import package
-                zip_path, n = package(by_round[rnd])
-                print(f"  Packaged {n} document(s) -> {by_round[rnd].name}/{zip_path.name} "
-                      f"({zip_path.stat().st_size // 1024} KB) for the batch upload")
-            except Exception as exc:
-                print(f"  warning: could not package {by_round[rnd].name}: {exc}")
 
     print()
     return 1 if (unreadable or unmatched or internal) else 0

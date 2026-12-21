@@ -4,9 +4,8 @@
     canvas_push.py <assignment_dir> [--round N|all] [--send]
                    [--overwrite NETID ...] [--comment TEXT]
 
-The Canvas counterpart of the Learning Suite upload artifacts. For each
-student the round graded, it enters their score on the Canvas submission and
-attaches their feedback .docx as a submission comment.
+For each student the round graded, it enters their score on the Canvas
+submission and attaches their feedback .docx as a submission comment.
 
 Without --send it is a dry run: it lists what it would send, and to whom, and
 sends nothing. Read that list before sending.
@@ -106,8 +105,14 @@ def plan(adir, manifest, docs, subs, assignment, overwrite):
         wb, ws, layout = load_scores(scores, data_only=True)
     except ValueError as exc:
         raise CanvasError(str(exc))
-    totals = {k.lower(): ws.cell(r, layout["total_col"]).value if layout["total_col"] else None
-              for k, r in layout["rows"].items()}
+    # The rubric cells hold plain numbers that sync_scores.py wrote from the
+    # documents. Adding them up here means the Total formula never needs a
+    # cached value, so nothing has to open and recalculate the workbook first.
+    totals = {}
+    for k, r in layout["rows"].items():
+        cells = [num(ws.cell(r, col).value) for col, _ in layout["rubric_cols"]]
+        totals[k.lower()] = (None if not cells or any(v is None for v in cells)
+                             else sum(cells))
     possible_canvas = assignment.get("points_possible")
 
     rows, by_netid = [], {}
@@ -158,7 +163,7 @@ def plan(adir, manifest, docs, subs, assignment, overwrite):
             block("no row in scores.xlsx -- finalize first")
             continue
         if total is None:
-            block("scores.xlsx has no calculated Total for this student -- finalize again")
+            block("scores.xlsx is missing rubric scores for this student -- finalize again")
             continue
         if not same(total, score):
             block(f"scores.xlsx says {fmt(total)}, the document says {fmt(score)} "

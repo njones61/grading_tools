@@ -10,9 +10,8 @@ The API token is read from ~/.config/canvas/token (or the course's
 the course's own Canvas host: never in a URL, never to the file-storage hosts
 Canvas redirects downloads and uploads to, and never printed or written.
 
-course.yml, for a course that has moved to Canvas:
+The course's `canvas:` block in course.yml:
 
-    lms: canvas
     canvas:
       host: https://byu.instructure.com
       course_id: 40232
@@ -229,11 +228,6 @@ def load_course(instructor_repo):
     return yaml.safe_load(manifest.read_text()) or {}
 
 
-def lms_of(course):
-    """learning_suite unless course.yml says otherwise."""
-    return str(course.get("lms") or "learning_suite").strip().lower()
-
-
 def canvas_settings(course, instructor_repo):
     """The course's `canvas:` block, checked and with defaults filled in."""
     c = course.get("canvas")
@@ -399,7 +393,7 @@ def clean_filename(s, limit=180):
 
 
 def local_filename(last, first, netid, theirs):
-    """The Learning Suite download convention: last_first_netid_theirfilename."""
+    """The name mask parses: last_first_netid_theirfilename."""
     return f"{clean_name_part(last)}_{clean_name_part(first)}_{netid}_{theirs}"
 
 

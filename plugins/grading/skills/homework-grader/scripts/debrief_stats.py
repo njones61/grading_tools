@@ -70,7 +70,7 @@ def pearson(xs, ys):
 
 
 def collect(scores_path):
-    """Per-item and whole-class numbers from a recalculated scores.xlsx."""
+    """Per-item and whole-class numbers from scores.xlsx."""
     from sync_scores import load_scores, num, norm, NON_STUDENT
 
     wb, ws, layout = load_scores(scores_path, data_only=True)
@@ -98,12 +98,12 @@ def collect(scores_path):
             continue
         earned = {col: num(ws.cell(row, col).value) for col, _ in rubric_cols}
         if any(v is None for v in earned.values()):
-            continue        # not scored, or the workbook was never recalculated
+            continue        # not scored yet
         students.append({"key": key, "earned": earned,
                          "total": sum(earned.values())})
     if not students:
         raise ValueError(f"no scored student rows in {scores_path.name} -- "
-                         "recalculate it first (recalc.py)")
+                         "finalize the assignment first")
 
     total_max = sum(v for v in maxima.values() if v)
     items = []

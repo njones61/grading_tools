@@ -13,7 +13,7 @@ mapping codes back to students never leaves this machine.
 filenames replaced by codes, scrubs names out of file formats that store
 text, and writes the crosswalk. Grade the masked copies.
 
-`mask` is incremental. Run it again against a later download -- late work,
+`mask` is incremental. Run it again against a later pull -- late work,
 resubmissions -- and it reuses each returning student's existing code, hashes
 every file against the previous round, and copies forward only what actually
 needs grading. `ledger.json` records the per-file hashes and submission times
@@ -22,8 +22,8 @@ so it is the file to read when you want to know what state a batch is in.
 `masked/TO_GRADE.txt` lists what this round needs -- grade that, not the whole
 of `masked/`, which still holds every earlier round's copies.
 
-Rounds are numbered by the submissions folder: `submissions2` is round 2, is
-graded into `feedback2`, and uploads as `scores_upload2.csv`.
+Rounds are numbered by the submissions folder: `submissions2` is round 2, and
+is graded into `feedback2`.
 
 `--fresh` ignores an existing roster and starts the assignment over. Every
 student gets a new code, so feedback and scores from the earlier rounds no
@@ -37,8 +37,8 @@ covered and which of them already had a grade posted. It is safe to run
 repeatedly: documents already restored in an earlier round are recognized and
 left alone.
 
-Neither the upload CSV nor the batch zip is built here. Both come from
-sync_scores.py, after a human has read the feedback documents.
+Nothing goes to Canvas from here. sync_scores.py and canvas_push.py send the
+documents after a human has read them.
 
 IMPORTANT LIMITS -- read the report `mask` prints:
   * Scanned PDFs and images cannot be scrubbed. A handwritten name or a
@@ -71,7 +71,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-# last_first_netid_whatever.ext -- the Learning Suite download convention.
+# last_first_netid_whatever.ext -- the names canvas_pull.py gives each file.
 SUBMISSION_RE = re.compile(r"^(?P<last>[^_]+)_(?P<first>[^_]+)_(?P<netid>[^_]+)_(?P<rest>.+)$")
 
 # Formats that are zipped XML and can have text rewritten in place.
@@ -724,8 +724,8 @@ def mask(args):
     # safe to read while grading. The crosswalk stays closed.
     if src.name not in ledger["batches"]:
         ledger["batches"].append(src.name)
-    # Folders pair up by number: submissions2 is graded into feedback2 and
-    # uploaded as scores_upload2.csv. One number, the same meaning everywhere,
+    # Folders pair up by number: submissions2 is graded into feedback2. One
+    # number, the same meaning everywhere,
     # so the round comes from the folder's own digit rather than from the order
     # folders happened to be masked in -- masking submissions3 first must still
     # produce feedback3. A folder with no digit (the plain `submissions/` of an
@@ -804,7 +804,7 @@ def mask(args):
             print(f"      {old}  ->  {new}")
         print()
     if missing:
-        print(f"  MISSING ({len(missing)}) -- graded earlier, absent from this download.")
+        print(f"  MISSING ({len(missing)}) -- graded earlier, absent from this pull.")
         print("  Nothing was deleted; their feedback and scores stand:")
         for code, name in sorted(missing):
             print(f"      {name}")
@@ -864,7 +864,7 @@ FEEDBACK_DIR = re.compile(r"^feedback[_-]?(\d+)?$")
 CHANGE_SECTIONS = [
     ("new", "NEW", "first submission from this student"),
     ("resubmitted", "RESUBMITTED",
-     "already graded and uploaded; these scores are changing"),
+     "already graded and sent; these scores are changing"),
     ("added", "ADDED", "a new file alongside one already graded"),
 ]
 
@@ -884,7 +884,7 @@ def write_round_summary(fb, by_code, rnd):
     who resubmitted looks exactly like a new one there, and the difference
     matters -- their grade is already posted, so this round is a correction to
     something they have seen. Written at the assignment root rather than inside
-    the feedback folder, because everything in that folder goes into the zip.
+    the feedback folder, which holds only the documents students receive.
     """
     ledger_path = fb.parent / "ledger.json"
     if not ledger_path.exists():
@@ -1008,24 +1008,15 @@ def unmask(args):
                                 if col:
                                     ws.cell(row=cell.row, column=col, value=st[field])
                                     named += 1
+            # openpyxl leaves formulas without cached values; this asks Excel
+            # to recompute them on open, so the totals are there to read.
+            wb.calculation.fullCalcOnLoad = True
             wb.save(scores)
             msg = f"Replaced {replaced} code(s) with NetIDs in {scores.name}"
             if named:
                 msg += f", and filled {named} name cell(s)"
             print(msg)
 
-            # openpyxl writes formulas without cached values, so the totals and
-            # statistics in scores.xlsx would read as blank until something
-            # recalculates them. Do it here rather than leaving a silent trap.
-            try:
-                from recalc import try_recalc
-                ok, err = try_recalc(scores)
-                print("Recalculated formulas in " + scores.name if ok
-                      else f"warning: {err}\n         run recalc.py on {scores.name} "
-                           f"before uploading, or the totals will read as blank")
-            except ImportError:
-                print(f"warning: could not import recalc.py -- run it on {scores.name} "
-                      "before uploading, or the totals will read as blank")
         except ImportError:
             print("warning: openpyxl not installed -- scores.xlsx left unmodified")
         except Exception as exc:
@@ -1043,13 +1034,12 @@ def unmask(args):
         print(f"\nWrote {out.name} -- what round {rnd} covered, and who already had "
               f"a grade posted")
 
-    # The upload artifacts -- scores_upload<N>.csv and batch_upload.zip -- are
-    # not built here. Every feedback document gets read and often edited before it
-    # goes out, and an artifact built now would be a snapshot of the draft.
-    # sync_scores.py builds both from what you actually approved.
-    print("\nNext: review the feedback documents, then build the upload artifacts from")
-    print("      the reviewed versions:")
-    print(f"      python sync_scores.py {fb.parent} --apply --zip")
+    # Nothing is sent from here. Every feedback document gets read and often
+    # edited before it goes out, so finalize sends what was actually approved.
+    print("\nNext: review the feedback documents. Finalize then reconciles scores.xlsx")
+    print("      with them and lists what it would send to Canvas:")
+    print(f"      python sync_scores.py {fb.parent} --apply")
+    print(f"      python canvas_push.py {fb.parent}")
 
     if orphans:
         print(f"\n  UNMATCHED ({len(orphans)}) -- left as-is:")

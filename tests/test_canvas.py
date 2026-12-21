@@ -93,15 +93,20 @@ def write_feedback(path, items):
 
 
 def write_scores(path, rows):
-    """scores.xlsx after finalize: values in the Total column, as recalc leaves them."""
+    """scores.xlsx after finalize: a =SUM() Total that nothing has calculated.
+
+    openpyxl saves formulas with no cached value, and nothing in the pipeline
+    recalculates the workbook, so the push has to work from the rubric cells.
+    """
     import openpyxl
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.append(["HW 1"])
     ws.append(["First Name", "Last Name", "Net ID", "Part 1", "Part 2", "Total", "Round"])
-    ws.append([None, None, "Max Points", 15, 15, 30, None])
+    ws.append([None, None, "Max Points", 15, 15, "=SUM(D3:E3)", None])
     for netid, p1, p2, rnd in rows:
-        ws.append(["x", "y", netid, p1, p2, p1 + p2, rnd])
+        r = ws.max_row + 1
+        ws.append(["x", "y", netid, p1, p2, f"=SUM(D{r}:E{r})", rnd])
     wb.save(str(path))
 
 
@@ -230,7 +235,7 @@ def test_second_pull_feeds_the_round_logic(fake, tmp_path):
     assert len(r["changes"]["new"]) == 1
     assert len(r["changes"]["resubmitted"]) == 1
     assert len(r["changes"]["unchanged"]) == 1
-    # The whole class is there, as in a Learning Suite download, but Ben's
+    # The whole class is there, but Ben's
     # unchanged files were copied from submissions1, not fetched again.
     s2 = sorted(p.name for p in (adir / "submissions2").iterdir())
     assert s2 == ["Avery_Ann_aaa11_hw1.py", "Brooks_Ben_bbb22_a.py",
@@ -309,14 +314,13 @@ def test_resolve_assignment(fake, tmp_path):
 
 
 def test_canvas_settings_from_course_yml(tmp_path):
-    course = {"lms": "canvas", "grading_workspace": "~/grading/ce544",
+    course = {"grading_workspace": "~/grading/ce544",
               "canvas": {"host": "https://byu.instructure.com/", "course_id": 40232,
                          "assignments_file": "canvas/state.json",
                          "assignments_prefix": "hw:"}}
     cfg = canvas_api.canvas_settings(course, tmp_path)
     assert cfg["host"] == "https://byu.instructure.com"
     assert cfg["assignments_file"] == tmp_path / "canvas/state.json"
-    assert canvas_api.lms_of(course) == "canvas" and canvas_api.lms_of({}) == "learning_suite"
     with pytest.raises(CanvasError):
         canvas_api.canvas_settings({"canvas": {"host": "http://x", "course_id": 1}}, tmp_path)
 
@@ -458,12 +462,10 @@ def test_push_round_two_sends_only_that_round(fake, graded, monkeypatch, capsys)
     assert dict(new[0][3])["submission[posted_grade]"] == "30"
 
 
-def test_check_deps_wants_a_token_only_for_canvas(tmp_path):
+def test_check_deps_wants_an_owner_only_token(tmp_path):
     import check_deps
     t = tmp_path / "token"
-    assert not [m for m in check_deps.check(lms="learning_suite", token_file=t)
-                if "token" in m["name"]]
-    assert [m["name"] for m in check_deps.check(lms="canvas", token_file=t)
+    assert [m["name"] for m in check_deps.check(token_file=t)
             if "token" in m["name"]] == ["Canvas API token"]
     t.write_text("x")
     os.chmod(t, 0o644)
@@ -489,3 +491,25 @@ def test_feedback_fingerprint_ignores_save_time(tmp_path):
     c = docx("c.docx", "<w:t>28 / 30</w:t>", "2027-01-20T10:00:00Z")
     assert content_sha256(a) == content_sha256(b)
     assert content_sha256(a) != content_sha256(c)
+
+
+def test_finalize_writes_the_workbook_and_nothing_else(tmp_path, monkeypatch, capsys):
+    """sync_scores --apply: scores in, Excel told to recalculate, no upload files."""
+    import openpyxl
+    import sync_scores
+
+    adir = tmp_path / "01_head"
+    (adir / "feedback1").mkdir(parents=True)
+    write_feedback(adir / "feedback1" / "Avery_Ann_aaa11_hw1_FEEDBACK.docx",
+                   [("Part 1", 15, 12), ("Part 2", 15, 15)])
+    write_scores(adir / "scores.xlsx", [("aaa11", 15, 15, 1)])
+    before = sorted(p.name for p in adir.rglob("*"))
+
+    monkeypatch.setattr(sys, "argv", ["sync_scores.py", str(adir), "--apply"])
+    assert sync_scores.main() == 0, capsys.readouterr().out
+
+    wb = openpyxl.load_workbook(adir / "scores.xlsx")
+    ws = wb.active
+    assert ws["D4"].value == 12 and ws["F4"].value == "=SUM(D4:E4)"
+    assert wb.calculation.fullCalcOnLoad
+    assert sorted(p.name for p in adir.rglob("*")) == before
