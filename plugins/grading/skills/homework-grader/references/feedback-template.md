@@ -93,13 +93,17 @@ function stripExt(filename) {
     return filename.replace(/\.[A-Za-z0-9]+$/, '');
 }
 
-// While grading is de-identified the student IS the code. Emit the bare code
-// here, with nothing appended: anonymize.py unmask finds S-XXXXXX in the
-// document body and swaps in "First Last (netid)", so anything glued to the
-// code would survive into the delivered feedback.
+// Masked (Claude Code): the student IS the code. Emit the bare code here, with
+// nothing appended: anonymize.py unmask finds S-XXXXXX in the document body
+// and swaps in "First Last (netid)", so anything glued to the code would
+// survive into the delivered feedback.
+// Real names (Codex): the file is last_first_netid_theirfile, as Canvas named
+// it, so write "First Last (netid)" now -- the same form unmask produces.
 function extractStudentName(filename) {
     const m = filename.match(/^(S-[0-9A-F]{6})/);
-    return m ? m[1] : stripExt(filename);
+    if (m) return m[1];
+    const r = filename.match(/^([^_]+)_([^_]+)_([^_]+)_/);
+    return r ? `${r[2]} ${r[1]} (${r[3]})` : stripExt(filename);
 }
 
 function scoreColor(total, maxTotal) {

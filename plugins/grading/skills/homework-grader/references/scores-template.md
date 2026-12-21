@@ -57,6 +57,7 @@ import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 import json
+import os
 import re
 
 # ======== ADAPT THESE FOR EACH ASSIGNMENT ========
@@ -106,26 +107,31 @@ center = Alignment(horizontal='center', vertical='center')
 
 # ======== IDENTITY ========
 
-def student_code(filename):
-    """The masked code this submission belongs to.
+def student_identity(filename):
+    """(first, last, net_id) for this submission's row, from the file you graded.
 
-    You are grading files named S-XXXXXX_theirfilename.xlsx, so the code IS
-    the identity here. Do not parse a name out of the filename: the name is
+    Masked (Claude Code): files are named S-XXXXXX_theirfilename.xlsx, so the
+    code IS the identity. Do not parse a name out of the filename: the name is
     not in it, and writing whatever the split produces would put "S-7F3A2B"
     in the Last Name column and leave Net ID empty, which is exactly the
-    shape anonymize.py unmask cannot match.
+    shape anonymize.py unmask cannot match. The code goes in the Net ID
+    column and First/Last stay empty; unmask replaces the code with the real
+    NetID and fills the two name cells from the crosswalk.
 
-    The code goes in the Net ID column and First/Last stay empty. unmask
-    replaces the code with the real NetID and fills the two name cells from
-    the crosswalk.
+    Real names (Codex): files are named last_first_netid_theirfilename.xlsx,
+    as Canvas named them, so all three columns come from the name and unmask
+    leaves them alone. Claude Code never grades these.
     """
-    m = re.match(r'^(S-[0-9A-F]{6})', filename)
-    if not m:
-        raise ValueError(
-            f"{filename!r} does not start with a masked code. Grade the files "
-            "in masked/, not the raw submissions."
-        )
-    return m.group(1)
+    m = re.match(r'^(S-[0-9A-F]{6})_', filename)
+    if m:
+        return None, None, m.group(1)
+    m = re.match(r'^([^_]+)_([^_]+)_([^_]+)_', filename)
+    if m and not os.environ.get("CLAUDECODE"):
+        return m.group(2), m.group(1), m.group(3)
+    raise ValueError(
+        f"{filename!r} does not start with a masked code. Grade the files "
+        "in masked/ (or unmasked/ under Codex), not the raw submissions."
+    )
 
 # ======== BUILD WORKBOOK ========
 
@@ -180,12 +186,13 @@ cell.border = thin_border
 
 # --- Student data rows (starting row 5) ---
 for row_idx, r in enumerate(results, 5):
-    # First and Last stay empty on purpose -- unmask fills them from the
-    # crosswalk in Phase 5. The code is the identity until then.
-    ws.cell(row=row_idx, column=1).border = thin_border
-    ws.cell(row=row_idx, column=2).border = thin_border
-    ws.cell(row=row_idx, column=3, value=student_code(r['filename'])).font = data_font
-    ws.cell(row=row_idx, column=3).border = thin_border
+    # Masked: First and Last stay empty on purpose -- unmask fills them from
+    # the crosswalk in Phase 5, and the code is the identity until then.
+    first, last, net_id = student_identity(r['filename'])
+    for col, value in ((1, first), (2, last), (3, net_id)):
+        cell = ws.cell(row=row_idx, column=col, value=value)
+        cell.font = data_font
+        cell.border = thin_border
 
     for i, key in enumerate(rubric_keys):
         score = r['scores'][key]
