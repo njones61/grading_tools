@@ -50,17 +50,18 @@ In Claude Code, **`/plugin install` enables the plugin for the current project o
 
 ```bash
 codex plugin marketplace upgrade grading_tools
-codex plugin add grading@grading_tools
 ```
 
-**Claude Code**, then `/reload-plugins` (or restart) to apply it to the running session:
+That fetches the new version and installs it in one step.
+
+**Claude Code** needs two commands, then `/reload-plugins` (or a restart) to apply them to the running session:
 
 ```
 /plugin marketplace update grading_tools
 /plugin update grading@grading_tools
 ```
 
-In both, the first command refreshes the catalog and the second refreshes the copy you actually run. Doing only the first leaves you on whatever you installed originally, with the marketplace sitting current beside it. That is what happened to everyone between v1.5.0 and v2.0.0.
+The first refreshes the catalog and the second refreshes the copy you actually run. Doing only the first leaves you on whatever you installed originally, with the marketplace sitting current beside it. That is what happened to everyone between v1.5.0 and v2.0.0.
 
 To see which version you are on:
 
@@ -69,7 +70,7 @@ ls ~/.codex/plugins/cache/grading_tools/grading/     # Codex
 ls ~/.claude/plugins/cache/grading_tools/grading/    # Claude Code
 ```
 
-The cache keeps every version ever installed, so more than one directory here is normal; the skill runs from the newest.
+Claude Code's cache keeps every version ever installed, so more than one directory there is normal; the skill runs from the newest.
 
 Version 3.0.0 removed the Learning Suite path. Anyone still finishing a Learning Suite assignment should stay on 2.3.0 until it is done.
 
@@ -541,7 +542,7 @@ claude plugin tag plugins/grading --push
 
 `validate` checks the Claude Code marketplace manifest. `tag` creates `grading--v<version>`, refusing if `plugin.json` and the marketplace entry disagree or the tree is dirty — which is the check that would have caught this being forgotten.
 
-Then tell people to run both update commands for their agent.
+Then tell people to update: one command in Codex, two and `/reload-plugins` in Claude Code.
 
 ### Why not drop the version field entirely
 
