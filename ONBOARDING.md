@@ -4,6 +4,8 @@
 
 The grading tool pulls an assignment's submissions from Canvas, grades them against the course's rubric and answer key, and, once you have reviewed its work, sends each student's score and a feedback comment back to Canvas. You run it by typing short requests to Codex in a terminal window: Terminal on a Mac, PowerShell on Windows. Where a command differs between the two, both versions are given.
 
+Every request names an assignment by its folder in the instructor repo, under `keys/`. In the examples here that is `01_head`, CE 544's Head Calculations homework, whose folder is `keys/unit1/01_head`.
+
 A round of grading takes three requests:
 
 1. **`grade 01_head`** — Codex pulls the submissions, grades them, and writes `feedback1.txt`, one block of feedback per student.
@@ -203,7 +205,7 @@ Anything it lists under MISSING comes with the command that installs it. A repo 
 
 ## Grading an assignment
 
-An assignment is named by its folder under `keys/` in the instructor repo, such as `01_head`. The instructor will tell you which one to grade.
+The instructor will tell you which assignment to grade. To see every assignment's name, list the folders under `keys/` in the instructor repo (`ls keys/*` on a Mac, `ls keys\*` on Windows).
 
 1. **Start Codex in the instructor repo.**
 
