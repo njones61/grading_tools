@@ -83,7 +83,7 @@ You are reading from two repos that other people (TAs, co-instructors) may also 
 Run the preflight script, giving it the instructor repo containing `course.yml`:
 
 ```bash
-python "$GT/preflight_sync.py" /path/to/course_private
+python3 "$GT/preflight_sync.py" /path/to/course_private
 ```
 
 It checks two things, and either one stops the run.
@@ -111,7 +111,7 @@ The token file at `~/.config/canvas/token` must exist at mode 600. If it is miss
 ## Phase 0.5: Pull the Submissions from Canvas
 
 ```bash
-python "$GT/canvas_pull.py" /path/to/course_private <assignment_key>
+python3 "$GT/canvas_pull.py" /path/to/course_private <assignment_key>
 ```
 
 It looks the assignment key up in the `canvas:` block of `course.yml`, downloads every student's latest attempt into the next `submissions<N>/` under `<grading_workspace>/<term>/<assignment_key>/`, names each file `last_first_netid_theirfilename`, the form Phase 2.5 parses, and records each student's Canvas user id in `canvas.json`. Its first two lines name the Canvas assignment and the assignment folder; use that folder from here on.
@@ -139,7 +139,7 @@ A later round runs the same command. A pull holds the whole class, and Phase 2.5
 Before reading any course material, check whether an earlier round left a framework behind:
 
 ```bash
-python "$GT/framework.py" check <assignment>/work/framework.json
+python3 "$GT/framework.py" check <assignment>/work/framework.json
 ```
 
 | Result | What to do |
@@ -278,7 +278,7 @@ Write what you just worked out to `work/framework.json`, so a later batch grades
 List every file you read to build the framework. Then stamp it:
 
 ```bash
-python "$GT/framework.py" stamp <assignment>/work/framework.json
+python3 "$GT/framework.py" stamp <assignment>/work/framework.json
 ```
 
 That records the commit each source file is currently at, which is what the Phase 1 freshness check compares against next time.
@@ -292,7 +292,7 @@ Point `mask` at the newest `submissions<N>` folder — `submissions1` the first 
 **Claude Code: de-identify.** Student work is FERPA-protected. Replace student identities with opaque codes, so the graded material carries no names or NetIDs:
 
 ```bash
-python "$GT/anonymize.py" mask <grading_workspace>/<term>/<assignment>/submissions2
+python3 "$GT/anonymize.py" mask <grading_workspace>/<term>/<assignment>/submissions2
 ```
 
 This copies submissions to `masked/` with names replaced by random codes (`S-7F3A2B`), scrubs names out of spreadsheet cells, document text, and notebook content, and writes `roster.json` — the crosswalk — at mode 600. Then **grade the `masked/` directory, not `submissions/`.**
@@ -302,7 +302,7 @@ The crosswalk is not optional under Claude Code. The instructor's rule is that C
 **Codex: real names.**
 
 ```bash
-python "$GT/anonymize.py" mask --real-names <grading_workspace>/<term>/<assignment>/submissions2
+python3 "$GT/anonymize.py" mask --real-names <grading_workspace>/<term>/<assignment>/submissions2
 ```
 
 This copies the files to `unmasked/` exactly as Canvas named them and exactly as the students wrote them: no codes, no scrubbing, no redaction. It does everything else the masked run does — matches returning students, hashes each file against the last round, and writes `TO_GRADE.txt` and `ledger.json` — so the rest of this section applies, apart from the scrubbing and redaction reports, which do not occur. Grade the `unmasked/` directory.
@@ -370,7 +370,7 @@ For each submission:
 Write the round's results to `<assignment>/work/grading_results<N>.json`, where N is the round `mask` reported, in the shape `references/api_reference.md` gives: one entry per student, keyed by the filename you graded, with their scores and the wording for each deduction. Then render it:
 
 ```bash
-python "$GT/write_feedback.py" <assignment> --round <N>
+python3 "$GT/write_feedback.py" <assignment> --round <N>
 ```
 
 That writes `<assignment>/feedback<N>.txt`: one block per student, in the format under [Feedback File Format](#feedback-file-format), headed with the code when masked and with `Last, First (netid)` under Codex. The rubric labels and points come from `work/framework.json`. It refuses to replace an existing feedback file, since that file may already hold the instructor's review edits; `--force` replaces it, and only before the instructor has started reading.
@@ -378,7 +378,7 @@ That writes `<assignment>/feedback<N>.txt`: one block per student, in the format
 Then check it:
 
 ```bash
-python "$GT/sync_scores.py" <assignment>
+python3 "$GT/sync_scores.py" <assignment>
 ```
 
 Fix anything it reports under NEEDS FIXING before handing the batch over, by correcting the results and rendering again.
@@ -394,8 +394,8 @@ The earlier rounds' feedback files already exist. Write a results file and a fee
 Once the feedback is written, put the real names back so the instructor can review it and it can go to Canvas. Under Codex there are none to put back, and the same command only writes the round summary described below:
 
 ```bash
-python "$GT/anonymize.py" unmask <assignment>/feedback<N>.txt --roster <assignment>/roster.json
-python "$GT/sync_scores.py" <assignment> --apply
+python3 "$GT/anonymize.py" unmask <assignment>/feedback<N>.txt --roster <assignment>/roster.json
+python3 "$GT/sync_scores.py" <assignment> --apply
 ```
 
 Each block's `=== S-XXXXXX ===` header becomes `=== Last, First (netid) ===`, and a code anywhere else in a block becomes the student's name. The second command builds `scores.xlsx` from the restored file, so the instructor has the class view while reviewing.
@@ -429,7 +429,7 @@ Three steps, and none of them read course material:
 ### The command
 
 ```bash
-python "$GT/sync_scores.py" <assignment> --apply
+python3 "$GT/sync_scores.py" <assignment> --apply
 ```
 
 It reads every round's feedback file, checks each block, and rebuilds `scores.xlsx` from scratch: each student's latest scores, the `=SUM()` totals, a **Round** column, the statistics rows and the formatting. The workbook is a view of the feedback files, so an edit made in it is lost on the next build. Without `--apply` it only reports. What it reports:
@@ -446,7 +446,7 @@ A later edit to the feedback file means finalizing again. Tell the user that, si
 After `sync_scores.py --apply`, run the push as a dry run:
 
 ```bash
-python "$GT/canvas_push.py" <assignment>
+python3 "$GT/canvas_push.py" <assignment>
 ```
 
 It sends nothing. For each student the latest round graded, it lists the score from their block, what Canvas holds now, whether Canvas marked the work late, and whether it would send the score, the feedback, or both. `--round N` picks an earlier round, and `--round all` covers everyone.
@@ -454,7 +454,7 @@ It sends nothing. For each student the latest round graded, it lists the score f
 **Show the user that list and ask before sending** — "Send these 12 scores and comments to Canvas?" Then, only on a clear yes in that same exchange:
 
 ```bash
-python "$GT/canvas_push.py" <assignment> --send
+python3 "$GT/canvas_push.py" <assignment> --send
 ```
 
 Each student's block, from the line after its header, goes to their submission as a comment; lines starting with `#` stay behind. If a block changes after it was sent, the next send edits that comment rather than adding a second one, so the student sees one comment, current. A student graded again in a later round gets a new comment on their new attempt.
@@ -485,7 +485,7 @@ Triggered by "debrief 01_head", "how did the class do", "where did students stru
 ### Get the numbers first
 
 ```bash
-python "$GT/debrief_stats.py" <assignment>
+python3 "$GT/debrief_stats.py" <assignment>
 ```
 
 Per rubric item: mean, share of points lost, and the thing the debrief turns on — whether the strong students missed it too. An item that costs real points but that the top half missed about as often as the bottom half is not measuring understanding, and the instruction is the first suspect. One that tracks the rest of the score is genuinely hard.

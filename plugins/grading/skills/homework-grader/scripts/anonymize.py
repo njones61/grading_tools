@@ -981,7 +981,7 @@ def unmask(args):
     # Nothing is sent from here. Every block gets read and often edited before
     # it goes out, so finalize sends what was actually approved.
     print("\nNext: build scores.xlsx for the review, then hand the file over:")
-    print(f"      python sync_scores.py {fb.parent} --apply")
+    print(f"      python3 sync_scores.py {fb.parent} --apply")
 
     if orphans:
         print(f"\n  UNMATCHED ({len(orphans)}) -- codes not in the crosswalk, left as-is:")

@@ -190,7 +190,7 @@ def load_course(instructor_repo):
     try:
         import yaml
     except ImportError:
-        raise CanvasError("PyYAML is not installed: pip install pyyaml")
+        raise CanvasError("PyYAML is not installed: python3 -m pip install pyyaml")
     return yaml.safe_load(manifest.read_text()) or {}
 
 

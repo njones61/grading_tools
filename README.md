@@ -127,15 +127,15 @@ git clone https://github.com/njones61/ce544_private.git
 
 ```bash
 brew install poppler                 # renders scanned PDFs for redaction and reading
-pip install openpyxl                 # reads submissions, builds scores.xlsx
-pip install pillow pypdf             # blacks out the name band on scans
-pip install requests pyyaml          # talks to Canvas, reads course.yml
+python3 -m pip install openpyxl pillow pypdf requests pyyaml
 ```
+
+openpyxl reads submissions and builds `scores.xlsx`, Pillow and pypdf black out the name band on scans, and requests and PyYAML talk to Canvas and read `course.yml`. Install them for the `python3` that runs the scripts. On a Mac that is usually Apple's own, which puts them in your user folder. Homebrew's Python refuses `pip install` outright; use Apple's, conda, or a virtual environment.
 
 Check them at any time:
 
 ```bash
-python "$GT/check_deps.py"
+python3 "$GT/check_deps.py"
 ```
 
 The Phase 0 preflight runs this before it fetches a repo, and refuses to grade until everything is present. The redaction stack matters most, because it fails in a way that looks like success: without it a scanned submission is copied through with the student's handwritten name still on it.
@@ -292,9 +292,9 @@ Edit the file again afterward and say `finalize 01_head` again; only what change
 By hand, if you'd rather:
 
 ```bash
-python "$GT/sync_scores.py" ~/grading/ce544/2027-winter/01_head --apply
-python "$GT/canvas_push.py" ~/grading/ce544/2027-winter/01_head           # lists, sends nothing
-python "$GT/canvas_push.py" ~/grading/ce544/2027-winter/01_head --send
+python3 "$GT/sync_scores.py" ~/grading/ce544/2027-winter/01_head --apply
+python3 "$GT/canvas_push.py" ~/grading/ce544/2027-winter/01_head           # lists, sends nothing
+python3 "$GT/canvas_push.py" ~/grading/ce544/2027-winter/01_head --send
 ```
 
 ### 5. Late work and resubmissions
@@ -363,7 +363,7 @@ The agent works the path out from where it loaded `SKILL.md`. You only need `$GT
 ### Phase 0 — Preflight
 
 ```bash
-python "$GT/preflight_sync.py" ~/python_projects/ce544_private --pull
+python3 "$GT/preflight_sync.py" ~/python_projects/ce544_private --pull
 ```
 
 Checks the tooling, then the repos, and stops on either.
@@ -373,7 +373,7 @@ Dependencies come first and are reported together, with the install command and 
 ### Phase 0.5 — Pull from Canvas
 
 ```bash
-python "$GT/canvas_pull.py" ~/python_projects/ce544_private 01_head
+python3 "$GT/canvas_pull.py" ~/python_projects/ce544_private 01_head
 ```
 
 It finds the Canvas assignment for the key, then downloads every student's latest attempt into the next `submissions<N>/` under `<grading_workspace>/<term>/01_head/`. `--term` or `--dest` puts it somewhere else, and `--assignment-id` skips the lookup.
@@ -391,7 +391,7 @@ It reports counts — new, resubmitted, unchanged, late, no submission — and n
 First it checks whether an earlier round already worked this assignment out:
 
 ```bash
-python "$GT/framework.py" check ~/grading/ce544/2027-winter/01_head/work/framework.json
+python3 "$GT/framework.py" check ~/grading/ce544/2027-winter/01_head/work/framework.json
 ```
 
 The first pass writes its rubric map, its checker script, and a log of the judgment calls it made to `work/`, and stamps the commit each source file was at. A later round reuses all of it, so the late submissions are graded the same way the first batch was — rebuilding the framework from scratch would produce different partial-credit calls on identical work. If the assignment or key has been edited in between, `check` reports STALE and names the file, and the framework gets rebuilt.
@@ -416,8 +416,8 @@ Maps the rubric, works out what to check for each item, writes the checker scrip
 ### Phase 2.5 — De-identify
 
 ```bash
-python "$GT/anonymize.py" mask ~/grading/ce544/2027-winter/01_head/submissions1                 # Claude Code
-python "$GT/anonymize.py" mask --real-names ~/grading/ce544/2027-winter/01_head/submissions1    # Codex
+python3 "$GT/anonymize.py" mask ~/grading/ce544/2027-winter/01_head/submissions1                 # Claude Code
+python3 "$GT/anonymize.py" mask --real-names ~/grading/ce544/2027-winter/01_head/submissions1    # Codex
 ```
 
 Under Codex, `--real-names` copies the files into `unmasked/` as Canvas named them, with nothing scrubbed or redacted, and does the round-to-round diffing described below. `mask` refuses `--real-names` inside Claude Code, which it recognizes by the `CLAUDECODE` variable Claude Code sets in its shell. The rest of this section is the masked run.
@@ -438,7 +438,7 @@ Detection is deliberately local. Sending a page to a vision model to locate the 
 ### Phases 3–4 — Grade and write the feedback file
 
 ```bash
-python "$GT/write_feedback.py" ~/grading/ce544/2027-winter/01_head --round 1
+python3 "$GT/write_feedback.py" ~/grading/ce544/2027-winter/01_head --round 1
 ```
 
 Grades the files `TO_GRADE.txt` lists and records each student's scores and wording in `work/grading_results1.json`. `write_feedback.py` renders that into `feedback1.txt`, one block per student, with the rubric's labels and points from `work/framework.json`. It refuses to replace a feedback file that already exists, since that file may hold your review edits. Everything generated along the way — the checker script, the intermediate JSON, the notes — goes in `work/`, so nothing lands in a git repo.
@@ -446,9 +446,9 @@ Grades the files `TO_GRADE.txt` lists and records each student's scores and word
 ### Phase 5 — Restore identities
 
 ```bash
-python "$GT/anonymize.py" unmask ~/grading/ce544/2027-winter/01_head/feedback1.txt \
+python3 "$GT/anonymize.py" unmask ~/grading/ce544/2027-winter/01_head/feedback1.txt \
     --roster ~/grading/ce544/2027-winter/01_head/roster.json
-python "$GT/sync_scores.py" ~/grading/ce544/2027-winter/01_head --apply
+python3 "$GT/sync_scores.py" ~/grading/ce544/2027-winter/01_head --apply
 ```
 
 `unmask`:
@@ -462,8 +462,8 @@ Then `sync_scores.py --apply` builds `scores.xlsx` for the review. Safe to run a
 ### Phase 6 — Reconcile and send after your review
 
 ```bash
-python "$GT/sync_scores.py" ~/grading/ce544/2027-winter/01_head --apply
-python "$GT/canvas_push.py" ~/grading/ce544/2027-winter/01_head [--send]
+python3 "$GT/sync_scores.py" ~/grading/ce544/2027-winter/01_head --apply
+python3 "$GT/canvas_push.py" ~/grading/ce544/2027-winter/01_head [--send]
 ```
 
 This is what `finalize 01_head` runs. The feedback files are the scores of record. Without `--apply`, `sync_scores.py` only reports. It:
@@ -481,7 +481,7 @@ It never posts grades or comments, and refuses to send at all while the assignme
 ### Phase 7 — Debrief
 
 ```bash
-python "$GT/debrief_stats.py" ~/grading/ce544/2027-winter/01_head
+python3 "$GT/debrief_stats.py" ~/grading/ce544/2027-winter/01_head
 ```
 
 The per-item numbers behind the write-up. The prose is the grader's work — see [Debriefing an Assignment](#debriefing-an-assignment) below for what it produces and where it lands.

@@ -65,12 +65,12 @@ def capabilities():
     try:
         import PIL  # noqa: F401
     except ImportError:
-        missing.append({"name": "Pillow", "install": "pip install pillow",
+        missing.append({"name": "Pillow", "install": "python3 -m pip install pillow",
                         "why": "paints the band and rebuilds the page"})
     try:
         import pypdf  # noqa: F401
     except ImportError:
-        missing.append({"name": "pypdf", "install": "pip install pypdf",
+        missing.append({"name": "pypdf", "install": "python3 -m pip install pypdf",
                         "why": "measures pages -- without it a scan is "
                                "misread as a born-digital PDF and skipped"})
     if not shutil.which("pdftoppm") or not shutil.which("pdfimages"):

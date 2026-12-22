@@ -393,7 +393,7 @@ def report(r):
               f"{', '.join(r['fallback'])}\n")
         attention = True
     print("  Next: mask it.")
-    print(f"      python anonymize.py mask {r['folder']}\n")
+    print(f"      python3 anonymize.py mask {r['folder']}\n")
     return 1 if attention else 0
 
 

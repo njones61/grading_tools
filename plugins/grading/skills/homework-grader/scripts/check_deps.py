@@ -73,7 +73,7 @@ def check(token_file=None):
         try:
             importlib.import_module(mod)
         except ImportError:
-            missing.append({"name": pip_name, "install": f"pip install {pip_name}",
+            missing.append({"name": pip_name, "install": f"python3 -m pip install {pip_name}",
                             "why": why, "phase": phase})
 
     for names, install, why, phase in BINARY_DEPS:
