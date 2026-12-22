@@ -135,7 +135,7 @@ pip install requests pyyaml          # talks to Canvas, reads course.yml
 Check them at any time:
 
 ```bash
-python "$GT/check_deps.py" --workspace ~/grading
+python "$GT/check_deps.py"
 ```
 
 The Phase 0 preflight runs this before it fetches a repo, and refuses to grade until everything is present. The redaction stack matters most, because it fails in a way that looks like success: without it a scanned submission is copied through with the student's handwritten name still on it.
@@ -368,7 +368,7 @@ python "$GT/preflight_sync.py" ~/python_projects/ce544_private --pull
 
 Checks the tooling, then the repos, and stops on either.
 
-Dependencies come first and are reported together, with the install command and the phase each would have broken. That covers the Python and node packages, poppler, the token file at mode 600 (the check looks at the file's mode and never reads the token), and a `canvas:` block in `course.yml`. Then both repos must be clean and current, or you risk grading against a stale rubric. `--pull` fast-forwards a repo that is clean and merely behind; it **stops** rather than pulling if a repo has uncommitted changes or has diverged — those need you.
+Dependencies come first and are reported together, with the install command and the phase each would have broken. That covers the Python packages, poppler, the token file at mode 600 (the check looks at the file's mode and never reads the token), and a `canvas:` block in `course.yml`. Then both repos must be clean and current, or you risk grading against a stale rubric. `--pull` fast-forwards a repo that is clean and merely behind; it **stops** rather than pulling if a repo has uncommitted changes or has diverged — those need you.
 
 ### Phase 0.5 — Pull from Canvas
 
