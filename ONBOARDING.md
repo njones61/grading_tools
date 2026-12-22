@@ -43,6 +43,8 @@ Your course's repositories and grading folder:
 | CE 547 | `njones61/ce547` | `njones61/ce547_private` | `~/grading/ce547` |
 | CCE 270 | `byu-cce270/content` | `byu-cce270/instructor` | `~/grading/cce270` |
 
+During setup you will also make your own **Canvas API key**, which lets the tool use Canvas as you; the steps are under [Course repositories, grading folder and Canvas API key](#course-repositories-grading-folder-and-canvas-api-key).
+
 `~` stands for your home folder (on Windows, `C:\Users\<you>`). The examples below use CE 544; for another course, swap in its names from this table.
 
 ## Install the tools
@@ -155,7 +157,7 @@ The only internet addresses it allows belong to Canvas, so student work cannot b
 
 If you have used Codex before and your `~/.codex/config.toml` file contains a `sandbox_mode` line or a `[sandbox_workspace_write]` section, delete them: Codex will not use this profile while they are there.
 
-## Course repositories, grading folder and Canvas token
+## Course repositories, grading folder and Canvas API key
 
 **Copy your course's two repositories to your computer.** Put them in the same folder, side by side, which is where the tool looks for them.
 
@@ -181,7 +183,7 @@ mkdir -p ~/grading/ce544
 mkdir -Force ~/grading/ce544
 ```
 
-**Make a Canvas access token**, a long password-like code that lets the tool use Canvas as you. In Canvas, open Account, then Settings, and under Approved Integrations choose **+ New Access Token**. Give it a purpose such as "grading tool" and an expiry at the end of the semester. Canvas shows the token only once: copy it, then save it straight from the clipboard into a file only you can read:
+**Make a Canvas API key**, a long password-like code that lets the tool use Canvas as you. Canvas calls it an access token. In Canvas, open Account, then Settings, and under Approved Integrations choose **+ New Access Token**. Give it a purpose such as "grading tool" and an expiry at the end of the semester. Canvas shows the key only once: copy it, then save it straight from the clipboard into a file only you can read:
 
 ```bash
 # Mac
@@ -194,11 +196,11 @@ mkdir -Force ~/.config/canvas
 Get-Clipboard | Set-Content -NoNewline -Encoding ascii "$HOME\.config\canvas\token"
 ```
 
-The token can do anything your Canvas account can, in every course you have. Keep it in that file. Never paste it into Codex, an email, a chat or a repository.
+The key can do anything your Canvas account can, in every course you have. Keep it in that file. Never paste it into Codex, an email, a chat or a repository.
 
 ## Check your setup
 
-This check looks for every tool, the token file and both repositories, and ends with **Ready to grade** when all is well. Run it from the instructor repository's folder:
+This check looks for every tool, the API key file and both repositories, and ends with **Ready to grade** when all is well. Run it from the instructor repository's folder:
 
 ```bash
 # Mac
@@ -259,7 +261,7 @@ Student submissions, feedback and scores are protected by FERPA.
 - Keep them in your grading folder. Never copy them into a repository, an email or a chat.
 - Leave `roster.json` and `canvas.json` in the grading folder alone. The tool uses them to match students to their Canvas records.
 - Grade in Codex, signed in under the BYU license, which covers Codex reading students' work under their real names.
-- Your Canvas token stays in its file.
+- Your Canvas API key stays in its file.
 - Never take points off for lateness. Canvas applies the course's late policy when the score is entered.
 
 **Using Claude Code instead.** The same tool runs in Claude Code, Anthropic's AI assistant. There it replaces every student's name with a code before reading any work, and puts the names back afterward. To add it to Claude Code, type these inside Claude Code, then add `"enabledPlugins": { "grading@grading_tools": true }` to the file `~/.claude/settings.json`:
