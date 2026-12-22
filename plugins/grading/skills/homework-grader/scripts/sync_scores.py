@@ -1,53 +1,44 @@
 #!/usr/bin/env python3
-"""Reconcile scores.xlsx with the feedback documents.
+"""Check the feedback files and build scores.xlsx from them.
 
     sync_scores.py <assignment_dir> [--apply] [--fix-totals]
 
-The feedback document is what the student reads, so the number in it is the
-number that has to reach the gradebook. This treats the feedback folders as
-the source of truth and derives scores.xlsx from them: you edit a document
-during review, run this, and the workbook follows. canvas_push.py then sends
-each document and its score. Nothing is transcribed by hand, so nothing drifts.
+The feedback files (feedback1.txt, feedback2.txt, ...) are what students
+receive, so the numbers in them are the scores of record. This reads every
+round's file, checks each student's block, and with --apply writes
+scores.xlsx from scratch: one row per student, their latest round's scores,
+=SUM() totals, the statistics rows and the formatting. The workbook is a view
+of the feedback files and is rebuilt every time; an edit made in it is lost.
+Edit the feedback file instead.
 
-Without --apply it only reports. With --apply it writes the document scores
-into scores.xlsx in place -- leaving the =SUM() formulas, the conditional
-formatting and the statistics rows exactly as they are -- and stamps each
-student's round.
+A block is checked against itself and against the rubric in
+work/framework.json:
+  * the Total line equals the sum of the items
+  * no item gives more than its points, or loses points without an
+    explanation under it
+  * the items are the rubric's, in its order, out of its points
+--fix-totals rewrites any wrong Total line from the items.
 
-Feedback folders are numbered to match the pulls they came from: submissions1
-is graded into feedback1, submissions2 into feedback2, and so on. scores.xlsx
-covers the whole class, so reconciling it reads every round.
-
-When a student appears in two rounds -- they resubmitted -- the later document
+When a student appears in two rounds -- they resubmitted -- the later block
 is the score, and the earlier one is reported as superseded.
 
-Three numbers in each document can disagree after a hand edit: the "Score: 4 / 5"
-line of each section on lost points, the Earned column of the summary table, and the two
-totals ("Total Score:" near the top and the table's TOTAL row). Editing one
-and forgetting the others is the ordinary way this goes wrong, so every
-document is checked against itself first. The summary table is authoritative
--- it is the part students read as the score -- and --fix-totals rewrites the
-two totals from the table's own Earned column.
-
-Runs against masked or restored feedback: a document is matched to a student
-by its S-XXXXXX code, or by the NetID in its filename once unmask has run.
+Runs on masked or restored feedback: a masked block puts its S-XXXXXX code in
+the Net ID column and leaves the names empty until unmask has run.
 """
 
 import argparse
+import json
 import re
 import sys
-from copy import copy
 from pathlib import Path
 
-CODE_RE = re.compile(r"^(S-[0-9A-F]{6})_")
-# last_first_netid_... -- the filename unmask restores.
-NETID_RE = re.compile(r"^[^_]+_[^_]+_([^_]+)_")
-
-TOTAL_LABEL = re.compile(r"^\s*total\s*$", re.I)
-SCORE_LINE = re.compile(r"Score:\s*(-?[\d.]+)\s*/\s*([\d.]+)")
-TOTAL_LINE = re.compile(r"Total Score:\s*(-?[\d.]+)\s*/\s*([\d.]+)")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from feedback_file import (check, fix_totals, fmt, norm, parse,  # noqa: E402
+                           round_files, rubric_from)
 
 NON_STUDENT = re.compile(r"^(max\s*points?|average|median|std|count|total)\b", re.I)
+
+FIRST_STUDENT_ROW = 5
 
 
 def num(text):
@@ -59,207 +50,168 @@ def num(text):
     return int(v) if v.is_integer() else v
 
 
-def norm(s):
-    return re.sub(r"[^a-z0-9]", "", s.lower()) if isinstance(s, str) else ""
+def load_framework(adir):
+    try:
+        return json.loads((adir / "work" / "framework.json").read_text())
+    except (OSError, ValueError):
+        return {}
 
 
-def read_feedback(path):
-    """Pull the rubric table, the section scores and both totals out of a .docx.
+def key_of(b):
+    return b["code"] or (b["netid"] or "").lower() or None
 
-    Returns a dict, or raises ValueError if the document has no summary table
-    in the expected three-column shape.
+
+def collect(adir, rubric, fix=False):
+    """Read every round's file.
+
+    Returns (rounds, latest, problems, superseded, unknown, same_round), where
+    latest maps each student to (round, block, file) for their newest block.
     """
-    import docx
-
-    doc = docx.Document(str(path))
-
-    items, table_total, table_possible = [], None, None
-    for table in doc.tables:
-        head = [norm(c.text) for c in table.rows[0].cells]
-        if head[:3] != ["rubricitem", "possible", "earned"]:
-            continue
-        for row in table.rows[1:]:
-            label = row.cells[0].text.strip()
-            possible, earned = num(row.cells[1].text), num(row.cells[2].text)
-            if TOTAL_LABEL.match(label):
-                table_total, table_possible = earned, possible
-            elif earned is not None:
-                items.append({"label": label, "possible": possible, "earned": earned})
-        break
-    if not items:
-        raise ValueError("no 'Rubric Item / Possible / Earned' summary table")
-
-    # Each section score line is tagged with the nearest heading above it that
-    # names a table row. The template writes sections only for items that lost
-    # points, headed by the table label; documents from before that change have
-    # one section per item under a different heading, and pair up by position.
-    labels = {norm(i["label"]) for i in items}
-    sections, stated_total, heading = [], None, None
-    for para in doc.paragraphs:
-        text = para.text
-        if norm(text) in labels:
-            heading = text.strip()
-            continue
-        m = TOTAL_LINE.search(text)
-        if m:
-            stated_total = num(m.group(1))
-            continue
-        m = SCORE_LINE.search(text)
-        if m:
-            sections.append((heading, num(m.group(1))))
-            heading = None
-
-    return {
-        "path": path,
-        "items": items,
-        "table_total": table_total,
-        "table_possible": table_possible,
-        "stated_total": stated_total,
-        "sections": sections,
-        "sum_of_items": sum(i["earned"] for i in items),
-    }
-
-
-def check_internal(fb):
-    """Ways one document can disagree with itself after a hand edit."""
-    problems = []
-    if fb["table_total"] is not None and fb["table_total"] != fb["sum_of_items"]:
-        problems.append(f"table TOTAL says {fb['table_total']}, "
-                        f"but the Earned column sums to {fb['sum_of_items']}")
-    if fb["stated_total"] is not None and fb["stated_total"] != fb["sum_of_items"]:
-        problems.append(f"'Total Score' says {fb['stated_total']}, "
-                        f"but the Earned column sums to {fb['sum_of_items']}")
-    secs = fb["sections"]
-    if secs and all(h is None for h, _ in secs):
-        if len(secs) == len(fb["items"]):
-            for (_, sec), item in zip(secs, fb["items"]):
-                if sec != item["earned"]:
-                    problems.append(f"section score {sec} disagrees with the table's "
-                                    f"{item['earned']} for '{item['label']}'")
-        return problems
-    by_label = {norm(h): sec for h, sec in secs if h is not None}
-    for item in fb["items"]:
-        sec = by_label.get(norm(item["label"]))
-        if sec is not None and sec != item["earned"]:
-            problems.append(f"section score {sec} disagrees with the table's "
-                            f"{item['earned']} for '{item['label']}'")
-        elif sec is None and item["possible"] is not None and item["earned"] < item["possible"]:
-            problems.append(f"the table takes points off '{item['label']}' "
-                            f"but no section explains why")
-    return problems
-
-
-def fix_totals(fb):
-    """Rewrite the two displayed totals from the table's Earned column.
-
-    The template puts each number in a run of its own, so the replacement stays
-    inside one run and no formatting is disturbed.
-    """
-    import docx
-
-    target = fb["sum_of_items"]
-    doc = docx.Document(str(fb["path"]))
-    changed = 0
-
-    for para in doc.paragraphs:
-        if not TOTAL_LINE.search(para.text):
-            continue
-        for run in para.runs:
-            m = re.fullmatch(r"\s*(-?[\d.]+)\s*/\s*([\d.]+)\s*", run.text)
-            if m and num(m.group(1)) != target:
-                run.text = f"{target} / {m.group(2)}"
-                changed += 1
-
-    for table in doc.tables:
-        if [norm(c.text) for c in table.rows[0].cells][:3] != ["rubricitem", "possible", "earned"]:
-            continue
-        for row in table.rows[1:]:
-            if not TOTAL_LABEL.match(row.cells[0].text.strip()):
+    rounds = round_files(adir)
+    latest, problems, superseded, unknown, same_round = {}, [], [], [], []
+    for rnd, path in rounds:
+        blocks = parse(path)
+        if fix:
+            wrong = [b for b in blocks if b["total"] is not None
+                     and b["total"] != (b["earned"], b["possible"])]
+            if wrong and fix_totals(path, wrong):
+                blocks = parse(path)
+        seen = set()
+        for b in blocks:
+            key = key_of(b)
+            if key is None:
+                unknown.append((path.name, b["who"]))
                 continue
-            cell = row.cells[2]
-            for para in cell.paragraphs:
-                for run in para.runs:
-                    if num(run.text) is not None and num(run.text) != target:
-                        run.text = str(target)
-                        changed += 1
-        break
-
-    if changed:
-        doc.save(str(fb["path"]))
-    return changed
-
-
-def identify(name, rows):
-    """The student a feedback filename names: its masked code, or its NetID.
-
-    Independent of whether the workbook has a row for them -- a student graded
-    in a later batch has a document before they have a row, and that gap is
-    worth reporting rather than filing under 'unrecognized'.
-    """
-    m = CODE_RE.match(name)
-    if m:
-        return m.group(1)
-    m = NETID_RE.match(name)
-    if m:
-        for key in rows:                        # prefer the workbook's spelling
-            if key.lower() == m.group(1).lower():
-                return key
-        return m.group(1)
-    return None
+            if key in seen:
+                same_round.append((path.name, b["who"]))
+                continue
+            seen.add(key)
+            p = check(b, rubric)
+            if p:
+                problems.append((path.name, b["who"], p))
+            if key in latest:
+                superseded.append((b["who"], latest[key][2].name, path.name))
+            latest[key] = (rnd, b, path)
+    return rounds, latest, problems, superseded, unknown, same_round
 
 
-# feedback1, feedback2, ... The bare `feedback` is round 1 too, for workspaces
-# created before rounds existed.
-ROUND_DIR = re.compile(r"^feedback[_-]?(\d+)?$")
+def short_label(label):
+    """'Part 1 - Head at the well' -> 'Part 1', for a column header."""
+    head = re.split(r"\s+[-\u2013\u2014]\s+", label, maxsplit=1)[0].strip()
+    return head or label
 
 
-def round_dirs(root):
-    """Every feedback folder for this assignment, oldest round first.
+def build_workbook(path, framework, rubric_labels, students):
+    """Write scores.xlsx. students: [(first, last, netid_or_code, [scores], round)]."""
+    import openpyxl
+    from openpyxl.formatting.rule import CellIsRule
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter as col_letter
 
-    Folders pair up by number: submissions1 is graded into feedback1,
-    submissions2 into feedback2, and so on. One number, the same meaning
-    everywhere, so a folder's name tells you which pull it came from and which
-    documents still need reading.
-    """
-    out = []
-    for d in sorted(root.iterdir()):
-        if not d.is_dir():
-            continue
-        m = ROUND_DIR.match(d.name)
-        if m:
-            out.append((int(m.group(1) or 1), d))
-    return sorted(out)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Scores"
+    ws.sheet_view.showGridLines = False
 
+    arial = Font(name="Arial", size=11)
+    bold = Font(name="Arial", size=11, bold=True)
+    white_bold = Font(name="Arial", size=11, bold=True, color="FFFFFF")
+    thin = Side(style="thin", color="999999")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    center = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-ROUND_HEADER = "Round"
+    def fill(color):
+        return PatternFill(start_color=color, end_color=color, fill_type="solid")
 
+    labels = [label for label, _ in rubric_labels]
+    maxes = [mx for _, mx in rubric_labels]
+    first_item = 4
+    total_col = first_item + len(labels)
+    round_col = total_col + 1
 
-def ensure_round_column(ws, layout):
-    """Find the Round column, adding it after Total if it isn't there yet.
+    title = " -- ".join(x for x in (framework.get("course"), framework.get("assignment_name"))
+                        if x) or Path(path).parent.name
+    ws.cell(1, 1, title).font = Font(name="Arial", size=14, bold=True)
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=round_col)
 
-    It goes at the end deliberately. sync pairs the workbook's rubric columns
-    with the document's summary table rows by position, so a column inserted
-    anywhere before Total would silently shift that pairing by one.
-    """
-    header_row = layout["header_row"]
-    for col in range(1, ws.max_column + 2):
-        if norm(ws.cell(header_row, col).value) == norm(ROUND_HEADER):
-            return col
+    headers = (["First Name", "Last Name", "Net ID"] + [short_label(x) for x in labels]
+               + ["Total", "Round"])
+    for c, h in enumerate(headers, 1):
+        cell = ws.cell(3, c, h)
+        cell.font, cell.fill, cell.alignment, cell.border = (
+            white_bold, fill("2E4057"), center, border)
 
-    col = (layout["total_col"] or ws.max_column) + 1
-    src = ws.cell(header_row, layout["netid_col"])
-    cell = ws.cell(header_row, col, ROUND_HEADER)
-    cell._style = copy(src._style)
-    ws.column_dimensions[cell.column_letter].width = 8
-    return col
+    ws.cell(4, 3, "Max Points")
+    for i, mx in enumerate(maxes):
+        ws.cell(4, first_item + i, mx)
+    ws.cell(4, total_col, f"=SUM({col_letter(first_item)}4:{col_letter(total_col - 1)}4)")
+    for c in range(1, round_col + 1):
+        cell = ws.cell(4, c)
+        cell.font, cell.fill, cell.border = bold, fill("FFF9C4"), border
+        if c >= first_item:
+            cell.alignment = center
+
+    r = FIRST_STUDENT_ROW
+    for first, last, ident, scores, rnd in students:
+        for c, v in enumerate([first, last, ident] + list(scores), 1):
+            ws.cell(r, c, v)
+        ws.cell(r, total_col,
+                f"=SUM({col_letter(first_item)}{r}:{col_letter(total_col - 1)}{r})")
+        ws.cell(r, round_col, rnd)
+        for c in range(1, round_col + 1):
+            cell = ws.cell(r, c)
+            cell.font, cell.border = arial, border
+            if c >= first_item:
+                cell.alignment = center
+        ws.cell(r, total_col).font = bold
+        r += 1
+    last_row = max(FIRST_STUDENT_ROW, r - 1)
+
+    stats = r + 1
+    for label, number_format, row in (("Average (points)", "0.0", stats),
+                                      ("Average (%)", '0.0"%"', stats + 1)):
+        ws.cell(row, 3, label)
+        for c in range(first_item, total_col + 1):
+            col = col_letter(c)
+            rng = f"{col}{FIRST_STUDENT_ROW}:{col}{last_row}"
+            formula = f"=AVERAGE({rng})" if row == stats else f"=AVERAGE({rng})/{col}4*100"
+            ws.cell(row, c, formula).number_format = number_format
+        for c in range(1, round_col + 1):
+            cell = ws.cell(row, c)
+            cell.font, cell.fill, cell.border = bold, fill("BBDEFB"), border
+            if c >= first_item:
+                cell.alignment = center
+
+    if students:
+        red_font = Font(name="Arial", size=11, color="CC0000", bold=True)
+        for c in range(first_item, total_col + 1):
+            col = col_letter(c)
+            rng = f"{col}{FIRST_STUDENT_ROW}:{col}{last_row}"
+            ws.conditional_formatting.add(rng, CellIsRule(
+                operator="lessThan", formula=[f"${col}$4"], fill=fill("FFCDD2"),
+                font=red_font))
+            ws.conditional_formatting.add(rng, CellIsRule(
+                operator="greaterThanOrEqual", formula=[f"${col}$4"], fill=fill("C8E6C9")))
+
+    for c, width in ((1, 14), (2, 16), (3, 12)):
+        ws.column_dimensions[col_letter(c)].width = width
+    for c in range(first_item, total_col):
+        ws.column_dimensions[col_letter(c)].width = 12
+    ws.column_dimensions[col_letter(total_col)].width = 10
+    ws.column_dimensions[col_letter(round_col)].width = 8
+    ws.row_dimensions[3].height = 32
+    ws.freeze_panes = ws.cell(FIRST_STUDENT_ROW, first_item)
+
+    # Excel computes the formulas when the file opens. Nothing in the pipeline
+    # reads those computed values: it sums the rubric cells itself.
+    wb.calculation.fullCalcOnLoad = True
+    wb.save(path)
 
 
 def load_scores(path, data_only=False):
     """Index scores.xlsx by identity. Returns (workbook, sheet, layout).
 
-    data_only=True reads the cached values instead of the formulas, which is
-    what anything analyzing the scores wants and what writing them back must
-    never use -- saving a data_only workbook discards every formula in it.
+    Used by debrief_stats.py, and to say what a rebuild changed.
     """
     import openpyxl
 
@@ -280,9 +232,8 @@ def load_scores(path, data_only=False):
             total_col = found.get("total")
             break
     if not header_row:
-        raise ValueError(f"no 'Net ID' column in the first 10 rows of {path.name}")
+        raise ValueError(f"no 'Net ID' column in the first 10 rows of {Path(path).name}")
 
-    # Rubric columns are everything between Net ID and Total.
     rubric_cols = []
     if total_col:
         for col in range(netid_col + 1, total_col):
@@ -304,232 +255,107 @@ def load_scores(path, data_only=False):
                     "total_col": total_col, "rubric_cols": rubric_cols, "rows": rows}
 
 
-def save_scores(wb, path):
-    """Save a workbook so whatever opens it next recomputes every formula.
-
-    openpyxl writes formulas with no cached values. Excel and Numbers
-    recalculate on open when the workbook asks them to, which this sets, so the
-    Total column and the statistics rows fill in for whoever reads the file.
-    Nothing in the pipeline reads those cached values: it sums the rubric cells.
-    """
-    wb.calculation.fullCalcOnLoad = True
-    wb.save(path)
+def previous_scores(path):
+    """identity -> [rubric scores] from the scores.xlsx this run replaces."""
+    if not path.is_file():
+        return {}
+    try:
+        _, ws, layout = load_scores(path)
+    except Exception:
+        return {}
+    return {k.lower(): [num(ws.cell(r, c).value) for c, _ in layout["rubric_cols"]]
+            for k, r in layout["rows"].items()}
 
 
 def main():
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("assignment_dir", type=Path,
-                    help="the assignment folder holding feedback/ and scores.xlsx")
-    ap.add_argument("--apply", action="store_true",
-                    help="write the document scores into scores.xlsx")
+    ap.add_argument("assignment_dir", type=Path)
+    ap.add_argument("--apply", action="store_true", help="write scores.xlsx")
     ap.add_argument("--fix-totals", action="store_true",
-                    help="rewrite each document's two totals from its own Earned column")
-    ap.add_argument("--scores", type=Path, help="scores.xlsx (default: <dir>/scores.xlsx)")
-    ap.add_argument("--feedback", type=Path,
-                    help="one feedback dir (feedback1, feedback2, ...) instead of "
-                         "every round under <dir>")
+                    help="rewrite each wrong Total line from the items above it")
     args = ap.parse_args()
 
-    root = args.assignment_dir.expanduser().resolve()
-    scores_path = (args.scores or root / "scores.xlsx").expanduser().resolve()
-    if not scores_path.is_file():
-        sys.exit(f"error: no scores workbook at {scores_path}")
+    adir = args.assignment_dir.expanduser().resolve()
+    framework = load_framework(adir)
+    rubric = rubric_from(framework)
+    rounds, latest, problems, superseded, unknown, same_round = collect(
+        adir, rubric, fix=args.fix_totals)
+    if not rounds:
+        sys.exit(f"error: no feedback<N>.txt under {adir}")
 
-    if args.feedback:
-        d = args.feedback.expanduser().resolve()
-        m = ROUND_DIR.match(d.name)
-        rounds = [(int(m.group(1) or 1) if m else 1, d)]
-    else:
-        rounds = round_dirs(root)
-    if not rounds or not all(d.is_dir() for _, d in rounds):
-        sys.exit(f"error: no feedback directory under {root}")
-
-    # scores.xlsx covers the whole class, so reconciling it means reading every
-    # round.
-    docs = [(rnd, f) for rnd, d in rounds for f in sorted(d.iterdir())
-            if f.suffix.lower() == ".docx" and not f.name.startswith("~$")]
-    if not docs:
-        sys.exit(f"error: no feedback documents under {root}")
-
-    try:
-        wb, ws, layout = load_scores(scores_path)
-    except ImportError:
-        sys.exit("error: openpyxl is not installed")
-    except Exception as exc:
-        sys.exit(f"error: {exc}")
-
-    parsed, unreadable, unmatched, internal, seen = {}, [], [], [], {}
-    superseded, doc_round = [], {}
-    for rnd, f in docs:
-        try:
-            fb = read_feedback(f)
-        except ImportError:
-            sys.exit("error: python-docx is not installed")
-        except Exception as exc:
-            unreadable.append((f.name, str(exc)))
-            continue
-        key = identify(f.name, layout["rows"])
-        if key is None:
-            unmatched.append(f.name)
-            continue
-        if key in seen:
-            prev_round, prev_name = doc_round[key], seen[key]
-            if rnd > prev_round:
-                # A resubmission: the later round regraded work the earlier one
-                # had already covered, so the later document is the score.
-                superseded.append((key, prev_name, prev_round,
-                                   f"{f.parent.name}/{f.name}", rnd))
-            elif rnd < prev_round:
-                superseded.append((key, f"{f.parent.name}/{f.name}", rnd,
-                                   prev_name, prev_round))
-                continue
-            else:
-                internal.append((f.name, [f"a second document in the same round for "
-                                          f"this student ({prev_name}) -- resolve by hand"]))
-                continue
-        seen[key] = f"{f.parent.name}/{f.name}"
-        doc_round[key] = rnd
-        problems = check_internal(fb)
-        if args.fix_totals and any("Total" in p or "total" in p for p in problems):
-            n = fix_totals(fb)
-            if n:
-                fb = read_feedback(f)
-                problems = check_internal(fb)
-        if problems:
-            internal.append((f.name, problems))
-        fb["round"] = rnd
-        parsed[key] = fb
-
-    # ---- compare against the workbook ----
-    drift, missing_rows = [], []
-    for key, fb in parsed.items():
-        row = layout["rows"].get(key)
-        if row is None:
-            missing_rows.append(key)
-            continue
-        diffs = []
-        for (col, label), item in zip(layout["rubric_cols"], fb["items"]):
-            have = ws.cell(row, col).value
-            if num(have) != item["earned"]:
-                diffs.append((label, have, item["earned"], col))
-        if len(layout["rubric_cols"]) != len(fb["items"]):
-            diffs.append((f"column count: workbook has {len(layout['rubric_cols'])} "
-                          f"rubric columns, the document has {len(fb['items'])} items",
-                          None, None, None))
-        if diffs:
-            drift.append((key, seen[key], diffs))
-
-    orphan_rows = sorted(set(layout["rows"]) - set(parsed))
-
-    # ---- report ----
-    where = ", ".join(d.name for _, d in rounds)
-    print(f"\n{len(parsed)} feedback document(s) read from {where}")
-    print(f"compared against {scores_path.name}\n")
+    print(f"\n{len(latest)} student(s) in {', '.join(p.name for _, p in rounds)}")
+    if not rubric:
+        print("  (no rubric in work/framework.json: items are checked against each "
+              "other only)")
+    print()
 
     if superseded:
-        print(f"  SUPERSEDED ({len(superseded)}) -- regraded in a later round, so the")
-        print("  earlier document is stale and its score is not used:")
-        for key, old, old_r, new, new_r in superseded:
-            print(f"      {key}: {old}  ->  {new}")
+        print(f"  SUPERSEDED ({len(superseded)}) -- graded again in a later round; the "
+              f"later block is the score:")
+        for who, old, new in superseded:
+            print(f"      {who}: {old} -> {new}")
         print()
-
-    if unreadable:
-        print(f"  UNREADABLE ({len(unreadable)}):")
-        for n, why in unreadable:
-            print(f"      {n}: {why}")
+    if unknown:
+        print(f"  UNRECOGNIZED HEADER ({len(unknown)}) -- neither '=== S-XXXXXX ===' nor "
+              f"'=== Last, First (netid) ===':")
+        for name, who in unknown:
+            print(f"      {name}: {who}")
         print()
-    if unmatched:
-        print(f"  UNRECOGNIZED FILENAME ({len(unmatched)}) -- neither an S-XXXXXX code nor")
-        print("  the last_first_netid_... form unmask produces:")
-        for n in unmatched:
-            print(f"      {n}")
+    if same_round:
+        print(f"  TWO BLOCKS FOR ONE STUDENT ({len(same_round)}) -- only the first is "
+              f"read; merge them by hand:")
+        for name, who in same_round:
+            print(f"      {name}: {who}")
         print()
-    if internal:
-        print(f"  DOCUMENT DISAGREES WITH ITSELF ({len(internal)}):")
-        for n, problems in internal:
-            print(f"      {n}")
-            for p in problems:
+    if problems:
+        print(f"  NEEDS FIXING ({len(problems)}) -- not sent to Canvas until fixed:")
+        for name, who, ps in problems:
+            print(f"      {who}  ({name})")
+            for p in ps:
                 print(f"          {p}")
-        if not args.fix_totals and any("otal" in p for _, ps in internal for p in ps):
-            print("  --fix-totals rewrites the two displayed totals from the Earned column.")
-        if any("section score" in p for _, ps in internal for p in ps):
-            print("  Section score lines are left alone: the feedback bullets underneath one")
-            print("  explain the deduction it shows, so rewriting the number without the prose")
-            print("  would leave the document contradicting its own explanation. Fix by hand.")
-        if any("no section explains" in p for _, ps in internal for p in ps):
-            print("  A deduction with no section leaves the student with no reason for it.")
-            print("  Add a section under that rubric label, or restore the points.")
+        if any("Total says" in p for _, _, ps in problems for p in ps):
+            print("  --fix-totals rewrites a wrong Total line from the items above it.")
         print()
-    if missing_rows:
-        print(f"  NOT IN THE WORKBOOK ({len(missing_rows)}) -- graded, but no row yet.")
-        print("  These are usually a later batch; add their rows to scores.xlsx:")
-        for k in missing_rows:
-            print(f"      {k}  ({seen[k]})")
-        print()
-    if orphan_rows:
-        print(f"  NO FEEDBACK DOCUMENT ({len(orphan_rows)}) -- a row in the workbook with")
-        print("  nothing in feedback/ to back it:")
-        for k in orphan_rows:
-            print(f"      {k}")
-        print()
+    if not (problems or unknown or same_round):
+        print("  Every block is consistent.\n")
 
-    if drift:
-        print(f"  OUT OF SYNC ({len(drift)}) -- the document and the workbook differ:")
-        for key, name, diffs in drift:
-            print(f"      {key}  ({name})")
-            for label, have, want, _ in diffs:
-                if want is None:
-                    print(f"          {label}")
-                else:
-                    print(f"          {label}: workbook {have} -> document {want}")
-        print()
+    if rubric:
+        labels = rubric
     else:
-        print("  Every matched row already agrees with its feedback document.\n")
+        first = next(iter(latest.values()), None)
+        labels = ([(it["label"], it["possible"]) for it in first[1]["items"]]
+                  if first else [])
+    rows = []
+    for rnd, b, _ in latest.values():
+        by_label = {norm(it["label"]): it["earned"] for it in b["items"]}
+        scores = [by_label.get(norm(label)) for label, _ in labels]
+        rows.append((b["first"], b["last"], b["code"] or b["netid"], scores, rnd))
+    rows.sort(key=lambda row: str(row[2]).lower())
+
+    out = adir / "scores.xlsx"
+    before = previous_scores(out)
+    moved = []
+    for _, _, ident, scores, _ in rows:
+        old = before.get(str(ident).lower())
+        if old is not None and old != scores:
+            moved.append((ident, sum(v or 0 for v in old), sum(v or 0 for v in scores)))
+    if moved:
+        print(f"  CHANGED SINCE THE LAST BUILD ({len(moved)}):")
+        for ident, old, new in moved:
+            print(f"      {ident}: {fmt(old)} -> {fmt(new)}")
+        print()
 
     if not args.apply:
-        if drift or missing_rows:
-            print("  Nothing was written. Re-run with --apply to bring the workbook into line.\n")
-        return 1 if (unreadable or unmatched or internal or missing_rows) else 0
-
-    # ---- apply ----
-    if missing_rows:
-        print("  REFUSING TO WRITE: some students have no row in the workbook. Adding rows")
-        print("  means moving the statistics block and re-ranging the =SUM() and conditional")
-        print("  formatting, which is the grader's job, not a text edit. Add the rows for the")
-        print("  students listed above, then run this again.\n")
-        return 1
-
-    written = 0
-    for key, name, diffs in drift:
-        row = layout["rows"][key]
-        for label, have, want, col in diffs:
-            if col is None:
-                continue
-            ws.cell(row, col, value=want)
-            written += 1
-
-    # Which round each student's score came from, so one workbook still shows
-    # who was graded when.
-    round_col = ensure_round_column(ws, layout)
-    stamped = 0
-    for key, rnd in doc_round.items():
-        row = layout["rows"].get(key)
-        if row and num(ws.cell(row, round_col).value) != rnd:
-            ws.cell(row, round_col, value=rnd)
-            stamped += 1
-    if stamped:
-        written += stamped
-        print(f"  Stamped the round on {stamped} student row(s)")
-
-    if written:
-        save_scores(wb, scores_path)
-        print(f"  Wrote {written} cell(s) into {scores_path.name}")
+        print("  Nothing written. --apply builds scores.xlsx.\n")
     else:
-        print(f"  {scores_path.name} needed no changes")
-
-    print()
-    return 1 if (unreadable or unmatched or internal) else 0
+        try:
+            build_workbook(out, framework, labels, rows)
+        except ImportError:
+            sys.exit("error: openpyxl is not installed")
+        print(f"  Wrote {out.name}: {len(rows)} student(s). It is rebuilt from the "
+              f"feedback files each time, so edit those, not the workbook.\n")
+    return 1 if (problems or unknown or same_round) else 0
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ mapping codes back to students never leaves this machine.
 
     anonymize.py mask   <submissions_dir> [--out DIR] [--roster FILE] [--fresh]
                         [--real-names]
-    anonymize.py unmask <feedback_dir>    --roster FILE [--scores FILE]
+    anonymize.py unmask <feedback_file>   --roster FILE
 
 `mask` copies submissions into a working directory with student-identifying
 filenames replaced by codes, scrubs names out of file formats that store
@@ -39,12 +39,12 @@ student gets a new code, so feedback and scores from the earlier rounds no
 longer match anything -- it is for regrading a class from scratch, not for
 recovering from a bad batch.
 
-`unmask` renames the generated feedback documents back to real student
-filenames and substitutes real names into scores.xlsx. It also writes
-`round<N>_summary.txt` beside the assignment folder, naming who that round
-covered and which of them already had a grade posted. It is safe to run
-repeatedly: documents already restored in an earlier round are recognized and
-left alone.
+`unmask` puts real names into a round's feedback file: each block's
+`=== S-XXXXXX ===` header becomes `=== Last, First (netid) ===`, and a code
+anywhere else in a block becomes the student's name. It also writes
+`round<N>_summary.txt` beside the feedback file, naming who that round covered
+and which of them already had a grade posted. It is safe to run repeatedly:
+blocks already restored are left alone.
 
 Nothing goes to Canvas from here. sync_scores.py and canvas_push.py send the
 documents after a human has read them.
@@ -381,65 +381,6 @@ def scrub_ooxml(path, variants, code):
 CODE_RE = re.compile(r"S-[0-9A-F]{6}")
 
 
-def restore_ooxml_text(path, by_code):
-    """Replace masked codes with real names inside an OOXML package's text.
-
-    unmask renames feedback files, but a document that shows "Student: S-7F3A2B"
-    in its body still reaches the student that way. This rewrites text nodes
-    only -- the same narrow surface scrub_ooxml touches -- so formatting,
-    formulas, and cached values all survive untouched.
-    """
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    hits = 0
-
-    def repl(m):
-        nonlocal hits
-        def sub_code(cm):
-            nonlocal hits
-            st = by_code.get(cm.group(0))
-            if not st:
-                return cm.group(0)
-            hits += 1
-            return f"{st['first']} {st['last']} ({st['netid']})"
-        return ">" + CODE_RE.sub(sub_code, m.group(1)) + "<"
-
-    try:
-        with zipfile.ZipFile(path) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
-            for item in zin.infolist():
-                data = zin.read(item.filename)
-                if item.filename.endswith(".xml"):
-                    try:
-                        data = TEXT_NODE.sub(repl, data.decode("utf-8")).encode("utf-8")
-                    except UnicodeDecodeError:
-                        pass
-                zout.writestr(item, data)
-        tmp.replace(path)
-        return hits, None
-    except Exception as exc:
-        tmp.unlink(missing_ok=True)
-        return 0, str(exc)
-
-
-def header_columns(ws):
-    """Locate the First Name / Last Name / Net ID columns in a scores sheet.
-
-    Returns (header_row, {field: column_index}) or (None, {}) if the sheet
-    has no recognizable header row.
-    """
-    wanted = {"firstname": "first", "lastname": "last", "netid": "netid"}
-    for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row, 10)):
-        found = {}
-        for cell in row:
-            if not isinstance(cell.value, str):
-                continue
-            key = re.sub(r"[^a-z]", "", cell.value.lower())
-            if key in wanted:
-                found[wanted[key]] = cell.column
-        if "netid" in found:
-            return row[0].row, found
-    return None, {}
-
-
 def scrub_json(path, variants, code):
     """Scrub a notebook by walking parsed JSON, touching values but never keys."""
     patterns = compile_variants(variants)
@@ -675,8 +616,8 @@ def mask(args):
         is_new_student = key not in students
         if is_new_student:
             # With real names the "code" is the student's own filename prefix,
-            # so every copy, and every feedback document named after one,
-            # carries last_first_netid as Canvas named it.
+            # so every copy, and the feedback block written for it, carries
+            # last_first_netid as Canvas named it.
             code = f"{last}_{first}_{netid}" if real else new_code(used)
             students[key] = {
                 "code": code, "last": last, "first": first,
@@ -834,7 +775,7 @@ def mask(args):
 
     show("NEW -- first submission from this student", having("new"))
     show("RESUBMITTED -- content changed since the last round", having("resubmitted"),
-         "Their existing feedback document and score are now stale and are being replaced.")
+         "Their existing feedback and score are now stale and are being replaced.")
     show("ADDED -- new file alongside one already graded", having("added"))
     show("UNCHANGED, REGRADED ANYWAY -- this student submitted something new, so their "
          "whole\n  submission goes back to the grader", having("unchanged", regraded=True))
@@ -894,8 +835,8 @@ def mask(args):
     if to_grade:
         print(f"  GRADE THESE {sum(len(v) for v in to_grade.values())} file(s) "
               f"for {len(to_grade)} student(s) -- listed in {todo}")
-        print(f"  Write their feedback documents into {src.parent / fb_dir}/ -- one folder")
-        print(f"  per round, so the user reads only what this round produced.")
+        print(f"  Their feedback goes in {src.parent / fb_dir}.txt -- one file per round,")
+        print(f"  so the user reads only what this round produced.")
     else:
         print("  Nothing to grade: every file in this batch was graded in an earlier round.")
     if real:
@@ -906,7 +847,8 @@ def mask(args):
     return 1 if (unparsed or errors or withheld) else 0
 
 
-FEEDBACK_DIR = re.compile(r"^feedback[_-]?(\d+)?$")
+FEEDBACK_FILE = re.compile(r"^feedback[_-]?(\d+)?\.txt$")
+HEADER_RE = re.compile(r"^(===\s*)(S-[0-9A-F]{6})(\s*===\s*)$")
 
 CHANGE_SECTIONS = [
     ("new", "NEW", "first submission from this student"),
@@ -931,7 +873,7 @@ def write_round_summary(fb, by_code, rnd):
     who resubmitted looks exactly like a new one there, and the difference
     matters -- their grade is already posted, so this round is a correction to
     something they have seen. Written at the assignment root rather than inside
-    the feedback folder, which holds only the documents students receive.
+    the feedback file, every block of which goes to a student.
     """
     ledger_path = fb.parent / "ledger.json"
     if not ledger_path.exists():
@@ -983,97 +925,48 @@ def unmask(args):
     if not roster_path.exists():
         sys.exit(f"error: no crosswalk at {roster_path}")
     roster = json.loads(roster_path.read_text())
-
     by_code = {s["code"]: s for s in roster["students"]}
-    fb = args.feedback_dir.expanduser().resolve()
-    if not fb.is_dir():
-        sys.exit(f"error: no such directory: {fb}")
 
-    # Late batches mean unmask runs more than once, so the feedback folder is a
-    # mix: documents restored last round already carry real names. Recognize
-    # them by their NetID rather than reporting them as failures.
-    known_netids = {s["netid"].lower() for s in roster["students"]}
-
-    def already_restored(name):
-        m = SUBMISSION_RE.match(Path(name).stem)
-        return bool(m) and m["netid"].lower() in known_netids
-
+    fb = args.feedback_file.expanduser().resolve()
+    if not fb.is_file():
+        sys.exit(f"error: no such file: {fb}")
     real = roster.get("mode") == REAL_NAMES
-    renamed, orphans, restored_bodies, skipped = 0, [], 0, 0
-    for f in ([] if real else sorted(fb.iterdir())):
-        if not f.is_file() or skip(f):
-            continue
-        m = re.match(r"^(S-[0-9A-F]{6})_(.*)$", f.name)
-        if not m:
-            if already_restored(f.name):
-                skipped += 1
-            else:
-                orphans.append(f.name)
-            continue
-        code, rest = m.group(1), m.group(2)
-        st = by_code.get(code)
-        if not st:
-            orphans.append(f.name)
-            continue
-        new_name = f"{st['last']}_{st['first']}_{st['netid']}_{rest}"
-        f = f.rename(f.with_name(new_name))
-        renamed += 1
-        # The code is in the document body too, not just the filename.
-        if f.suffix.lower() in OOXML:
-            hits, err = restore_ooxml_text(f, by_code)
-            if err:
-                print(f"warning: could not rewrite text in {f.name}: {err}")
-            elif hits:
-                restored_bodies += 1
+
+    restored, in_body, orphans = 0, 0, []
+    if not real:
+        lines = fb.read_text(encoding="utf-8").split("\n")
+        for i, line in enumerate(lines):
+            m = HEADER_RE.match(line)
+            if m:
+                st = by_code.get(m.group(2))
+                if st is None:
+                    orphans.append(m.group(2))
+                    continue
+                lines[i] = f"=== {st['last']}, {st['first']} ({st['netid']}) ==="
+                restored += 1
+                continue
+
+            # A code in the body would reach the student as a code; the name
+            # reads as the grader meant it.
+            def name_for(cm):
+                nonlocal in_body
+                st = by_code.get(cm.group(0))
+                if st is None:
+                    return cm.group(0)
+                in_body += 1
+                return f"{st['first']} {st['last']}"
+            lines[i] = CODE_RE.sub(name_for, line)
+        if restored or in_body:
+            fb.write_text("\n".join(lines), encoding="utf-8")
 
     if real:
-        print(f"\nThis assignment kept real names, so {fb.name}/ has nothing to restore.")
+        print(f"\nThis assignment kept real names, so {fb.name} has nothing to restore.")
     else:
-        print(f"\nRestored {renamed} feedback file(s) in {fb}")
-    if restored_bodies:
-        print(f"  and replaced the code inside {restored_bodies} document body/bodies")
-    if skipped:
-        print(f"  ({skipped} already carried real names from an earlier round -- left alone)")
+        print(f"\nRestored {restored} block(s) in {fb.name}")
+        if in_body:
+            print(f"  and replaced {in_body} code(s) inside the blocks with the student's name")
 
-    if args.scores and not real:
-        scores = args.scores.expanduser().resolve()
-        try:
-            import openpyxl
-            wb = openpyxl.load_workbook(scores)
-            replaced, named = 0, 0
-            for ws in wb.worksheets:
-                _, cols = header_columns(ws)
-                for row in ws.iter_rows():
-                    for cell in row:
-                        if not (isinstance(cell.value, str) and cell.value.strip() in by_code):
-                            continue
-                        st = by_code[cell.value.strip()]
-                        in_netid_col = cols.get("netid") == cell.column
-                        cell.value = st["netid"]
-                        replaced += 1
-                        # Only fill names alongside a code that sat in the Net ID
-                        # column -- a code elsewhere is not a student row.
-                        if in_netid_col:
-                            for field in ("first", "last"):
-                                col = cols.get(field)
-                                if col:
-                                    ws.cell(row=cell.row, column=col, value=st[field])
-                                    named += 1
-            # openpyxl leaves formulas without cached values; this asks Excel
-            # to recompute them on open, so the totals are there to read.
-            wb.calculation.fullCalcOnLoad = True
-            wb.save(scores)
-            msg = f"Replaced {replaced} code(s) with NetIDs in {scores.name}"
-            if named:
-                msg += f", and filled {named} name cell(s)"
-            print(msg)
-
-        except ImportError:
-            print("warning: openpyxl not installed -- scores.xlsx left unmodified")
-        except Exception as exc:
-            print(f"warning: could not rewrite {scores.name}: {exc}")
-
-    m = FEEDBACK_DIR.match(fb.name)
+    m = FEEDBACK_FILE.match(fb.name)
     rnd = int(m.group(1) or 1) if m else 1
     try:
         summary = write_round_summary(fb, by_code, rnd)
@@ -1085,15 +978,13 @@ def unmask(args):
         print(f"\nWrote {out.name} -- what round {rnd} covered, and who already had "
               f"a grade posted")
 
-    # Nothing is sent from here. Every feedback document gets read and often
-    # edited before it goes out, so finalize sends what was actually approved.
-    print("\nNext: review the feedback documents. Finalize then reconciles scores.xlsx")
-    print("      with them and lists what it would send to Canvas:")
+    # Nothing is sent from here. Every block gets read and often edited before
+    # it goes out, so finalize sends what was actually approved.
+    print("\nNext: build scores.xlsx for the review, then hand the file over:")
     print(f"      python sync_scores.py {fb.parent} --apply")
-    print(f"      python canvas_push.py {fb.parent}")
 
     if orphans:
-        print(f"\n  UNMATCHED ({len(orphans)}) -- left as-is:")
+        print(f"\n  UNMATCHED ({len(orphans)}) -- codes not in the crosswalk, left as-is:")
         for n in orphans:
             print(f"      {n}")
     print()
@@ -1125,10 +1016,9 @@ def main():
                         "(refused inside Claude Code)")
     m.set_defaults(func=mask)
 
-    u = sub.add_parser("unmask", help="restore real names to generated feedback")
-    u.add_argument("feedback_dir", type=Path)
+    u = sub.add_parser("unmask", help="restore real names in a round's feedback file")
+    u.add_argument("feedback_file", type=Path)
     u.add_argument("--roster", type=Path, required=True)
-    u.add_argument("--scores", type=Path, help="scores.xlsx to rewrite in place")
     u.set_defaults(func=unmask)
 
     args = ap.parse_args()

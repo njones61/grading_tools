@@ -208,7 +208,7 @@ def main():
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             from check_deps import check as check_tools, report as report_tools
             canvas = course.get("canvas") if isinstance(course.get("canvas"), dict) else {}
-            missing = check_tools(course.get("grading_workspace"), canvas.get("token_file"))
+            missing = check_tools(canvas.get("token_file"))
             if not course.get("canvas"):
                 missing.append({
                     "name": "canvas: block in course.yml", "phase": "0.5",

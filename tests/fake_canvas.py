@@ -12,7 +12,6 @@ import math
 from urllib.parse import parse_qs, urlsplit
 
 HOST = "https://canvas.test"
-UPLOAD_HOST = "https://upload.test"
 TOKEN = "tok-DO-NOT-LEAK-123"
 
 
@@ -52,10 +51,9 @@ class FakeCanvas:
         self.assignments = {}
         self.subs = {}          # assignment id -> {user id: submission}
         self.blobs = {}         # attachment id -> bytes
-        self.uploads = {}       # file id -> (name, bytes)
         self.calls = []         # (method, url, headers, data)
         self._next_att = 500
-        self._next_file = 9000
+        self._next_comment = 7000
 
     # ---- setting up the course ---------------------------------------------
     def add_assignment(self, aid, name="HW 1: Hydraulic Head", points=30.0,
@@ -73,7 +71,7 @@ class FakeCanvas:
             "workflow_state": "unsubmitted", "attempt": None, "submitted_at": None,
             "attachments": [], "late": False, "seconds_late": 0, "excused": None,
             "entered_score": None, "score": None, "points_deducted": None,
-            "grade_matches_current_submission": True,
+            "grade_matches_current_submission": True, "submission_comments": [],
             "user": {"id": uid, "login_id": login_id, "sortable_name": sortable_name,
                      "name": f"{first} {last}", "short_name": f"{first} {last}"}}
 
@@ -113,7 +111,14 @@ class FakeCanvas:
         return [c for c in self.calls if c[0] != "GET"]
 
     def puts(self):
-        return [c for c in self.calls if c[0] == "PUT"]
+        """Grade-and-comment calls, one per student sent."""
+        return [c for c in self.calls if c[0] == "PUT" and "/comments/" not in c[1]]
+
+    def edits(self):
+        return [c for c in self.calls if c[0] == "PUT" and "/comments/" in c[1]]
+
+    def comments(self, aid, uid):
+        return [c["comment"] for c in self.subs[aid][uid]["submission_comments"]]
 
     # ---- the transport ----------------------------------------------------------
     def request(self, method, url, params=None, data=None, files=None, headers=None,
@@ -128,13 +133,6 @@ class FakeCanvas:
         query = {k: list(v) for k, v in parse_qs(sp.query).items()}
         for k, v in (params or {}).items():
             query[k] = list(v) if isinstance(v, list) else [str(v)]
-
-        if origin == UPLOAD_HOST:
-            assert "Authorization" not in headers, "token sent to the upload host"
-            (field, (name, fh, _ctype)), = files.items()
-            self._next_file += 1
-            self.uploads[self._next_file] = (name, fh.read())
-            return Resp(201, {"id": self._next_file, "display_name": name})
 
         assert origin == HOST, f"unexpected host {origin}"
         assert headers.get("Authorization") == f"Bearer {TOKEN}"
@@ -161,21 +159,29 @@ class FakeCanvas:
                     for r in rows:
                         r.pop("user", None)
                 return self._page(sp.path, rows, query)
-            if method == "POST" and p[4] == "submissions" and p[6:] == ["comments", "files"]:
-                return Resp(200, {"upload_url": f"{UPLOAD_HOST}/up/{p[5]}",
-                                  "upload_params": {"key": "abc"}, "file_param": "file"})
             if method == "PUT" and p[4] == "submissions" and len(p) == 6:
                 uid = int(p[5])
-                fields = dict((k, v) for k, v in data if not k.endswith("[]"))
+                fields = dict(data)
                 if "submission[posted_grade]" in fields:
                     self._grade(aid, uid, float(fields["submission[posted_grade]"]))
                 if "comment[text_comment]" in fields:
-                    self.subs[aid][uid].setdefault("comments", []).append(
-                        (fields["comment[text_comment]"],
-                         [v for k, v in data if k == "comment[file_ids][]"]))
+                    self._next_comment += 1
+                    self.subs[aid][uid]["submission_comments"].append(
+                        {"id": self._next_comment, "author_id": 1,
+                         "comment": fields["comment[text_comment]"],
+                         "created_at": f"2027-02-01T00:00:{self._next_comment % 60:02d}Z"})
+                # Canvas returns the submission with its comments by default.
                 out = copy.deepcopy(self.subs[aid][uid])
                 out.pop("user", None)
                 return Resp(200, out)
+            if method == "PUT" and p[4] == "submissions" and p[6:7] == ["comments"]:
+                uid, cid = int(p[5]), int(p[7])
+                for c in self.subs[aid][uid]["submission_comments"]:
+                    if c["id"] == cid:
+                        c["comment"] = dict(data)["comment"]
+                        c["edited_at"] = "2027-02-02T00:00:00Z"
+                        return Resp(200, copy.deepcopy(c))
+                return Resp(404, {"errors": [{"message": "comment not found"}]})
         raise AssertionError(f"no fake route for {method} {sp.path}")
 
     def _page(self, path, rows, query):

@@ -130,7 +130,7 @@ else:
 
 ## Output Format
 
-Write it to `<assignment>/work/grading_results.json`, by absolute path. Everything the grader generates lives under `work/` — a relative path resolves against whatever directory the grader was invoked from, which is usually the instructor repo, and per-student scores must never land in a git repo.
+Write it to `<assignment>/work/grading_results<N>.json`, by absolute path, where N is the round `mask` reported. Everything the grader generates lives under `work/` — a relative path resolves against whatever directory the grader was invoked from, which is usually the instructor repo, and per-student scores must never land in a git repo.
 
 The grading script should output a JSON file with this structure:
 
@@ -148,12 +148,11 @@ The grading script should output a JSON file with this structure:
         "suggestions": {
             "rubric_key_1": ["Use =AVERAGE(C8:C10) instead of listing cells. A range picks up rows you insert later."]
         },
-        "notes": ["I graded your second attempt on Part 3."],
-        "total": 28.5
+        "notes": ["I graded your second attempt on Part 3."]
     }
 ]
 ```
 
-Each entry in the `scores` dict uses the same rubric keys defined in the grading framework. `feedback` holds a list of short strings for each rubric item that lost points; leave full-credit items out. `suggestions` is optional and holds better habits for full-credit items, keyed the same way; see "Better Habits on Full-Credit Work" in SKILL.md. `notes` is optional and holds general observations that cost no points. The `total` is the sum of all scores.
+`filename` is the copy you graded, which names the student: `S-XXXXXX_...` when masked, `last_first_netid_...` under Codex. Each entry in the `scores` dict uses the same rubric keys defined in the grading framework, and every key must be there. `feedback` holds a list of short strings for each rubric item that lost points; leave full-credit items out. `suggestions` is optional and holds better habits for full-credit items, keyed the same way; see "Better Habits on Full-Credit Work" in SKILL.md. `notes` is optional and holds general observations that cost no points. `encouragement` is optional and replaces the default closing line. Write every string as plain text: it reaches the student as a Canvas comment, where Markdown shows up as literal symbols.
 
-This JSON file is then consumed by both the feedback document generator and the scores spreadsheet generator.
+`write_feedback.py` renders this file into the round's `feedback<N>.txt`.

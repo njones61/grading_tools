@@ -8,7 +8,7 @@ assignment key to a Canvas assignment id, and the per-assignment record
 The API token is read from ~/.config/canvas/token (or the course's
 `canvas.token_file`). It is sent only as an Authorization header, and only to
 the course's own Canvas host: never in a URL, never to the file-storage hosts
-Canvas redirects downloads and uploads to, and never printed or written.
+Canvas redirects downloads to, and never printed or written.
 
 The course's `canvas:` block in course.yml:
 
@@ -40,7 +40,6 @@ from urllib.parse import urlsplit
 
 DEFAULT_TOKEN_FILE = "~/.config/canvas/token"
 MANIFEST = "canvas.json"
-DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
 class CanvasError(Exception):
@@ -86,7 +85,7 @@ def _short(text, n=300):
 
 
 class Canvas:
-    """A thin Canvas REST client: paginated GETs, form writes, file transfer.
+    """A thin Canvas REST client: paginated GETs, form writes, file downloads.
 
     `session` is anything with a requests-style `request()` method, which is
     how the tests substitute a fake Canvas.
@@ -178,39 +177,6 @@ class Canvas:
             if close:
                 close()
         return h.hexdigest(), size
-
-    def upload_comment_file(self, course_id, assignment_id, user_id, path,
-                            content_type=DOCX_MIME):
-        """Upload a file for a submission comment. Returns its Canvas file id.
-
-        Canvas's three-step upload: ask for an upload URL, post the bytes there
-        (without the token -- it is usually another host), then confirm if
-        Canvas answers with a redirect.
-        """
-        path = Path(path)
-        pre = self.write("POST", f"/courses/{course_id}/assignments/{assignment_id}"
-                                 f"/submissions/{user_id}/comments/files",
-                         {"name": path.name, "size": path.stat().st_size,
-                          "content_type": content_type})
-        upload_url = pre.get("upload_url")
-        if not upload_url:
-            raise CanvasError(f"Canvas gave no upload URL for {path.name}")
-        field = pre.get("file_param") or "file"
-        with open(path, "rb") as fh:
-            r = self.request("POST", upload_url, data=pre.get("upload_params") or {},
-                             files={field: (path.name, fh, content_type)},
-                             allow_redirects=False, auth=False)
-        if r.status_code in (301, 302, 303):
-            loc = r.headers.get("Location")
-            r = self.request("GET", loc)
-            self._check(r, "GET", loc)
-        elif not r.ok:
-            raise CanvasError(f"uploading {path.name} failed: {r.status_code} "
-                              f"{_short(r.text)}")
-        info = r.json()
-        if "id" not in info:
-            raise CanvasError(f"upload of {path.name} returned no file id")
-        return info["id"]
 
 
 # --------------------------------------------------------------------------- #
@@ -417,27 +383,6 @@ def sha256_of(path):
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def content_sha256(path):
-    """A feedback document's fingerprint that ignores when it was saved.
-
-    A .docx is a zip whose docProps/ parts and entry dates change on every save,
-    so rebuilding an unchanged document gives new bytes. Hash the other parts'
-    contents instead, so push resends a document only when its words change.
-    Anything that isn't a readable zip falls back to the raw bytes.
-    """
-    import zipfile
-    try:
-        with zipfile.ZipFile(path) as z:
-            h = hashlib.sha256()
-            for name in sorted(z.namelist()):
-                if name.startswith("docProps/"):
-                    continue
-                h.update(name.encode() + b"\0" + z.read(name) + b"\0")
-            return h.hexdigest()
-    except zipfile.BadZipFile:
-        return sha256_of(path)
 
 
 # --------------------------------------------------------------------------- #

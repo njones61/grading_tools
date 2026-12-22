@@ -1,6 +1,6 @@
 {
   "name": "grading",
-  "version": "3.1.1",
+  "version": "4.0.0",
   "description": "Homework grading across paired public content / private instructor course repos, with submissions pulled from Canvas and grades sent back",
   "author": {
     "name": "Norm Jones"
@@ -9,7 +9,7 @@
   "interface": {
     "displayName": "Homework Grader",
     "shortDescription": "Grade Canvas homework against the course key",
-    "longDescription": "Pulls an assignment's submissions from Canvas, de-identifies them, grades them against the rubric and key in the course repos, writes a feedback document per student, and after your review sends the scores and documents back to Canvas.",
+    "longDescription": "Pulls an assignment's submissions from Canvas, grades them against the rubric and key in the course repos, writes the round's feedback as one text file for you to review, and then sends each student's score and comment back to Canvas.",
     "developerName": "Norm Jones",
     "category": "Productivity",
     "capabilities": [

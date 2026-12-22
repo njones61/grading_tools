@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "grading",
-      "description": "Grade student homework submissions against answer keys, producing per-student feedback documents and a class score summary. Reads the assignment and rubric from the course content repo and the answer key from the private instructor repo.",
+      "description": "Grade Canvas homework against answer keys: pulls the submissions, writes each round's feedback as one text file to review, and sends each student's score and comment back to Canvas. Reads the assignment and rubric from the course content repo and the answer key from the private instructor repo.",
       "author": {
         "name": "Norm Jones"
       },

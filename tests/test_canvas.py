@@ -68,63 +68,46 @@ def to_grade(adir):
     return (adir / "masked" / "TO_GRADE.txt").read_text().split()
 
 
-def write_feedback(path, items):
-    """A feedback document in the shape the template produces and sync reads."""
-    import docx
-    doc = docx.Document()
-    earned = sum(e for _, _, e in items)
-    possible = sum(p for _, p, _ in items)
-    doc.add_paragraph("Homework Feedback: HW 1")
-    doc.add_paragraph(f"Total Score: {earned} / {possible}")
-    t = doc.add_table(rows=len(items) + 2, cols=3)
-    for c, h in enumerate(("Rubric Item", "Possible", "Earned")):
-        t.cell(0, c).text = h
-    for i, (label, p, e) in enumerate(items, start=1):
-        t.cell(i, 0).text, t.cell(i, 1).text, t.cell(i, 2).text = label, str(p), str(e)
-    last = len(items) + 1
-    t.cell(last, 0).text, t.cell(last, 1).text, t.cell(last, 2).text = (
-        "TOTAL", str(possible), str(earned))
-    doc.add_paragraph("Points Missed")
-    for label, p, e in items:
-        if e < p:
-            doc.add_paragraph(label)
-            doc.add_paragraph(f"Score: {e} / {p}")
-            doc.add_paragraph("You used the wrong datum.")
-    doc.save(str(path))
+RUBRIC = [("Part 1 - Head", 15), ("Part 2 - Gradient", 15)]
 
 
-def write_scores(path, rows):
-    """scores.xlsx after finalize: a =SUM() Total that nothing has calculated.
-
-    openpyxl saves formulas with no cached value, and nothing in the pipeline
-    recalculates the workbook, so the push has to work from the rubric cells.
-    """
-    import openpyxl
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.append(["HW 1"])
-    ws.append(["First Name", "Last Name", "Net ID", "Part 1", "Part 2", "Total", "Round"])
-    ws.append([None, None, "Max Points", 15, 15, "=SUM(D3:E3)", None])
-    for netid, p1, p2, rnd in rows:
-        r = ws.max_row + 1
-        ws.append(["x", "y", netid, p1, p2, f"=SUM(D{r}:E{r})", rnd])
-    wb.save(str(path))
+def block(header, scores, total=None, explain=True):
+    """One student's block, as write_feedback.py renders it."""
+    earned = sum(scores)
+    lines = [header, f"Total: {total if total is not None else earned} / 30", ""]
+    for (label, mx), got in zip(RUBRIC, scores):
+        lines.append(f"{label}: {got} / {mx}")
+        if got < mx and explain:
+            lines.append("  You used the wrong datum.")
+    lines += ["", "Good work."]
+    return "\n".join(lines)
 
 
-def graded_round(adir, fake, scores, rnd=1):
-    """Feedback documents and scores.xlsx for a round, as unmask + finalize leave them."""
-    fb = adir / f"feedback{rnd}"
-    fb.mkdir(exist_ok=True)
-    rows = []
+def write_round(adir, blocks, rnd=1):
+    path = adir / f"feedback{rnd}.txt"
+    path.write_text("# review notes\n\n" + "\n\n\n".join(blocks) + "\n")
+    return path
+
+
+def write_framework(adir):
+    (adir / "work").mkdir(parents=True, exist_ok=True)
+    (adir / "work" / "framework.json").write_text(json.dumps({
+        "course": "CE 544", "assignment_name": "Head",
+        "rubric": [{"key": f"p{i}", "label": label, "max": mx}
+                   for i, (label, mx) in enumerate(RUBRIC, 1)]}))
+
+
+def graded_round(adir, fake, scores, rnd=1, **kw):
+    """The round's feedback file, as unmask and the review leave it."""
+    write_framework(adir)
     manifest = json.loads((adir / "canvas.json").read_text())
     pull = next(p for p in manifest["pulls"] if p["folder"] == f"submissions{rnd}")
-    for uid, (p1, p2) in scores.items():
+    blocks = []
+    for uid, pair in scores.items():
         st = pull["students"][str(uid)]
-        stem = Path(st["files"][0]["file"]).stem
-        write_feedback(fb / f"{stem}_FEEDBACK.docx",
-                       [("Part 1", 15, p1), ("Part 2", 15, p2)])
-        rows.append((st["netid"], p1, p2, rnd))
-    write_scores(adir / "scores.xlsx", rows)
+        last, first, netid = Path(st["files"][0]["file"]).stem.split("_")[:3]
+        blocks.append(block(f"=== {last}, {first} ({netid}) ===", pair, **kw))
+    return write_round(adir, blocks, rnd)
 
 
 def run_push(monkeypatch, capsys, fake, adir, *argv):
@@ -363,7 +346,7 @@ def test_push_dry_run_lists_and_sends_nothing(fake, graded, monkeypatch, capsys)
     assert TOKEN not in out
 
 
-def test_push_sends_raw_scores_and_attaches_feedback(fake, graded, monkeypatch, capsys):
+def test_push_sends_raw_scores_and_the_block_as_a_comment(fake, graded, monkeypatch, capsys):
     code, out = run_push(monkeypatch, capsys, fake, graded, "--send")
     assert code == 0, out
     puts = {c[1].rsplit("/", 1)[1]: dict(c[3]) for c in fake.puts()}
@@ -371,14 +354,17 @@ def test_push_sends_raw_scores_and_attaches_feedback(fake, graded, monkeypatch, 
     assert puts["101"]["submission[posted_grade]"] == "27"
     assert puts["102"]["submission[posted_grade]"] == "24"
     assert fake.subs[AID][102]["entered_score"] == 24 and fake.subs[AID][102]["score"] < 24
-    assert all("comment[file_ids][]" in p for p in puts.values())
-    assert sorted(n for n, _ in fake.uploads.values()) == [
-        "Avery_Ann_aaa11_hw1_FEEDBACK.docx", "Brooks_Ben_bbb22_hw1_FEEDBACK.docx"]
+    # The comment is the block without its === header or the # preamble.
+    [ann] = fake.comments(AID, 101)
+    assert ann.startswith("Total: 27 / 30") and ann.endswith("Good work.")
+    assert "===" not in ann and "review notes" not in ann
+    assert "Part 1 - Head: 12 / 15\n  You used the wrong datum." in ann
     # Nothing posts grades: no call touches a posting endpoint or field.
     assert not any("post" in str(c[3]).lower().replace("posted_grade", "")
                    for c in fake.writes())
     m = json.loads((graded / "canvas.json").read_text())
     assert m["pushes"]["102"]["score"] == 24 and len(m["push_log"]) == 2
+    assert m["pushes"]["101"]["comment_id"] == fake.subs[AID][101]["submission_comments"][0]["id"]
 
     # Running it again sends nothing twice.
     n = len(fake.writes())
@@ -427,20 +413,42 @@ def test_push_skips_a_student_who_resubmitted_after_the_pull(fake, graded, monke
     assert [c[1].rsplit("/", 1)[1] for c in fake.puts()] == ["102"]
 
 
-def test_push_blocks_when_finalize_is_stale(fake, graded, monkeypatch, capsys):
-    write_scores(graded / "scores.xlsx", [("aaa11", 12, 15, 1), ("bbb22", 15, 8, 1)])
+def test_push_edits_the_comment_it_sent_rather_than_adding_one(fake, graded, monkeypatch,
+                                                                 capsys):
+    run_push(monkeypatch, capsys, fake, graded, "--send")
+    f = graded / "feedback1.txt"
+    f.write_text(f.read_text().replace("You used the wrong datum.",
+                                       "You used the screen as the datum.", 1))
+    n = len(fake.puts())
     code, out = run_push(monkeypatch, capsys, fake, graded, "--send")
-    assert "scores.xlsx says 23, the document says 24 -- finalize again" in out
+    assert code == 0, out
+    assert "SEND (1)" in out and "updated feedback" in out and "UP TO DATE (1)" in out
+    # Same score, so no grade call; the existing comment changes in place.
+    assert len(fake.puts()) == n and len(fake.edits()) == 1
+    [ann] = fake.comments(AID, 101)
+    assert "You used the screen as the datum." in ann
+
+
+def test_push_blocks_a_block_that_disagrees_with_itself(fake, graded, monkeypatch, capsys):
+    f = graded / "feedback1.txt"
+    f.write_text(f.read_text().replace("Total: 24 / 30", "Total: 25 / 30"))
+    code, out = run_push(monkeypatch, capsys, fake, graded, "--send")
+    assert code == 1
+    assert "Total says 25, the items add up to 24" in out
     assert [c[1].rsplit("/", 1)[1] for c in fake.puts()] == ["101"]
 
 
-def test_push_blocks_masked_documents(fake, graded, monkeypatch, capsys):
-    fb = graded / "feedback1"
-    for f in fb.iterdir():
-        f.rename(fb / ("S-ABC123_" + f.name.split("_", 3)[3]))
-        break
+def test_push_blocks_a_deduction_with_no_explanation(fake, graded, monkeypatch, capsys):
+    graded_round(graded, fake, {101: (12, 15), 102: (15, 9)}, explain=False)
     code, out = run_push(monkeypatch, capsys, fake, graded)
-    assert "still masked -- run unmask" in out
+    assert "'Part 1 - Head' loses points with no explanation under it" in out
+
+
+def test_push_blocks_masked_blocks(fake, graded, monkeypatch, capsys):
+    f = graded / "feedback1.txt"
+    f.write_text(f.read_text().replace("=== Avery, Ann (aaa11) ===", "=== S-ABC123 ==="))
+    code, out = run_push(monkeypatch, capsys, fake, graded)
+    assert "still masked -- run unmask on feedback1.txt first" in out
 
 
 def test_push_round_two_sends_only_that_round(fake, graded, monkeypatch, capsys):
@@ -452,15 +460,16 @@ def test_push_round_two_sends_only_that_round(fake, graded, monkeypatch, capsys)
     # and is never rewritten.
     assert r["folder"].name == "submissions2" and not r["replaced"]
     graded_round(graded, fake, {101: (15, 15)}, rnd=2)
-    write_scores(graded / "scores.xlsx", [("aaa11", 15, 15, 2), ("bbb22", 15, 9, 1)])
 
     n = len(fake.puts())
     code, out = run_push(monkeypatch, capsys, fake, graded, "--send")
     assert code == 0, out
-    assert "feedback2/" in out and "SEND (1)" in out
+    assert "feedback2.txt" in out and "SEND (1)" in out
     new = fake.puts()[n:]
     assert [c[1].rsplit("/", 1)[1] for c in new] == ["101"]
     assert dict(new[0][3])["submission[posted_grade]"] == "30"
+    # A new attempt gets a new comment; round 1's stays on the attempt it graded.
+    assert len(fake.comments(AID, 101)) == 2 and not fake.edits()
 
 
 def test_check_deps_wants_an_owner_only_token(tmp_path):
@@ -475,45 +484,47 @@ def test_check_deps_wants_an_owner_only_token(tmp_path):
     assert check_deps.check_canvas_token(t) is None
 
 
-def test_feedback_fingerprint_ignores_save_time(tmp_path):
-    """A rebuilt but unchanged .docx must not look new, or push resends it."""
-    import zipfile
-    from canvas_api import content_sha256
-
-    def docx(name, body, saved):
-        p = tmp_path / name
-        with zipfile.ZipFile(p, "w") as z:
-            z.writestr("word/document.xml", body)
-            z.writestr("docProps/core.xml", f"<modified>{saved}</modified>")
-        return p
-
-    a = docx("a.docx", "<w:t>27 / 30</w:t>", "2027-01-20T10:00:00Z")
-    b = docx("b.docx", "<w:t>27 / 30</w:t>", "2027-01-20T10:00:01Z")
-    c = docx("c.docx", "<w:t>28 / 30</w:t>", "2027-01-20T10:00:00Z")
-    assert content_sha256(a) == content_sha256(b)
-    assert content_sha256(a) != content_sha256(c)
-
-
-def test_finalize_writes_the_workbook_and_nothing_else(tmp_path, monkeypatch, capsys):
-    """sync_scores --apply: scores in, Excel told to recalculate, no upload files."""
+def test_finalize_builds_the_workbook_from_the_feedback_files(tmp_path, monkeypatch,
+                                                              capsys):
     import openpyxl
     import sync_scores
+    import debrief_stats
 
     adir = tmp_path / "01_head"
-    (adir / "feedback1").mkdir(parents=True)
-    write_feedback(adir / "feedback1" / "Avery_Ann_aaa11_hw1_FEEDBACK.docx",
-                   [("Part 1", 15, 12), ("Part 2", 15, 15)])
-    write_scores(adir / "scores.xlsx", [("aaa11", 15, 15, 1)])
-    before = sorted(p.name for p in adir.rglob("*"))
+    adir.mkdir()
+    write_framework(adir)
+    write_round(adir, [block("=== Avery, Ann (aaa11) ===", (12, 15)),
+                       block("=== Brooks, Ben (bbb22) ===", (15, 9))])
+    write_round(adir, [block("=== Avery, Ann (aaa11) ===", (14, 15))], rnd=2)
 
     monkeypatch.setattr(sys, "argv", ["sync_scores.py", str(adir), "--apply"])
     assert sync_scores.main() == 0, capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "SUPERSEDED (1)" in out and "feedback1.txt -> feedback2.txt" in out
 
     wb = openpyxl.load_workbook(adir / "scores.xlsx")
     ws = wb.active
-    assert ws["D4"].value == 12 and ws["F4"].value == "=SUM(D4:E4)"
+    assert [ws.cell(3, c).value for c in range(1, 8)] == [
+        "First Name", "Last Name", "Net ID", "Part 1", "Part 2", "Total", "Round"]
+    assert [ws.cell(5, c).value for c in range(1, 8)] == [
+        "Ann", "Avery", "aaa11", 14, 15, "=SUM(D5:E5)", 2]
+    assert [ws.cell(6, c).value for c in (3, 4, 5, 7)] == ["bbb22", 15, 9, 1]
     assert wb.calculation.fullCalcOnLoad
-    assert sorted(p.name for p in adir.rglob("*")) == before
+    # The debrief reads the same workbook.
+    stats = debrief_stats.collect(adir / "scores.xlsx")
+    assert stats is not None
+
+
+def test_fix_totals_rewrites_only_the_total_line(tmp_path, monkeypatch, capsys):
+    import sync_scores
+    adir = tmp_path / "01_head"
+    adir.mkdir()
+    write_framework(adir)
+    f = write_round(adir, [block("=== Avery, Ann (aaa11) ===", (12, 15), total=30)])
+    monkeypatch.setattr(sys, "argv", ["sync_scores.py", str(adir), "--fix-totals"])
+    assert sync_scores.main() == 0, capsys.readouterr().out
+    text = f.read_text()
+    assert "Total: 27 / 30" in text and "Part 1 - Head: 12 / 15" in text
 
 
 # --------------------------------------------------------------------------- #
@@ -581,16 +592,11 @@ def test_unmask_under_real_names_only_writes_the_summary(fake, tmp_path, monkeyp
     do_pull(fake, adir)
     assert do_mask(adir / "submissions1", real_names=True) == 0
 
-    fb = adir / "feedback1"
-    fb.mkdir()
-    doc = fb / "Avery_Ann_aaa11_hw1_FEEDBACK.docx"
-    write_feedback(doc, [("Part 1", 15, 12), ("Part 2", 15, 15)])
-    write_scores(adir / "scores.xlsx", [("aaa11", 12, 15, 1)])
-    before = (doc.read_bytes(), (adir / "scores.xlsx").read_bytes())
+    f = write_round(adir, [block("=== Avery, Ann (aaa11) ===", (12, 15))])
+    before = f.read_bytes()
 
-    args = Namespace(feedback_dir=fb, roster=adir / "roster.json",
-                     scores=adir / "scores.xlsx")
+    args = Namespace(feedback_file=f, roster=adir / "roster.json")
     assert anonymize.unmask(args) == 0
-    assert (doc.read_bytes(), (adir / "scores.xlsx").read_bytes()) == before
+    assert f.read_bytes() == before
     summary = (adir / "round1_summary.txt").read_text()
     assert "Avery, Ann (aaa11)" in summary and "nothing to restore" in capsys.readouterr().out

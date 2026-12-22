@@ -140,9 +140,10 @@ def choose_folder(adir, manifest):
     if not rounds:
         return adir / "submissions1", None
     n, latest = rounds[-1]
-    # Masked, or graded without masking (de-identification skipped): either
-    # way it is a round now, and a round is never rewritten.
-    if latest.name in masked_batches(adir) or (adir / f"feedback{n}").exists():
+    # Prepared for grading by mask, or already graded: either way it is a
+    # round now, and a round is never rewritten.
+    graded = (adir / f"feedback{n}.txt").exists() or (adir / f"feedback{n}").exists()
+    if latest.name in masked_batches(adir) or graded:
         return adir / f"submissions{n + 1}", None
 
     # Never masked or graded, so nothing downstream has read it. Replace it,

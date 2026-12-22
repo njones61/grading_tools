@@ -10,7 +10,7 @@ Private plugin marketplace holding the teaching tools shared across BYU courses.
 | CE 547 | `njones61/ce547` | `njones61/ce547_private` | `~/grading/ce547` |
 | CCE 270 | `byu-cce270/content` | `byu-cce270/instructor` | `~/grading/cce270` |
 
-Every course uses Canvas from Winter 2027. The grader pulls submissions through the Canvas API and sends scores and feedback documents back the same way, so nothing is downloaded or uploaded by hand.
+Every course uses Canvas from Winter 2027. The grader pulls submissions through the Canvas API and sends each student's score and feedback back the same way, as a comment on their submission, so nothing is downloaded or uploaded by hand.
 
 ### Codex or Claude Code
 
@@ -127,10 +127,9 @@ git clone https://github.com/njones61/ce544_private.git
 
 ```bash
 brew install poppler                 # renders scanned PDFs for redaction and reading
-pip install openpyxl python-docx     # reads submissions, validates feedback
+pip install openpyxl                 # reads submissions, builds scores.xlsx
 pip install pillow pypdf             # blacks out the name band on scans
 pip install requests pyyaml          # talks to Canvas, reads course.yml
-cd ~/grading && npm install docx     # builds the feedback .docx files
 ```
 
 Check them at any time:
@@ -140,8 +139,6 @@ python "$GT/check_deps.py" --workspace ~/grading
 ```
 
 The Phase 0 preflight runs this before it fetches a repo, and refuses to grade until everything is present. The redaction stack matters most, because it fails in a way that looks like success: without it a scanned submission is copied through with the student's handwritten name still on it.
-
-Install `docx` in `~/grading` rather than globally: node resolves `node_modules` by walking up from the script, so one install there covers every course and assignment beneath it.
 
 ### 5. Create the grading workspace
 
@@ -239,13 +236,30 @@ Each file is dated to its Canvas submission time. `pull 01_head` pulls without g
 
 ```
 ~/grading/ce544/2027-winter/01_head/
-├── feedback1/      one .docx per student, real names restored
+├── feedback1.txt   every student's feedback, one block each, real names restored
 └── scores.xlsx     class summary with statistics
 ```
 
-Read the documents and fix the ones you disagree with. **Edit the document, not the spreadsheet** — the document is what the student reads, and step 4 copies its scores into `scores.xlsx` for you.
+Open `feedback1.txt` in any text editor and read it top to bottom. Each student's block looks like this, and everything below the `===` line is the comment that student will see in Canvas:
 
-Each document opens with the score table, then has a short section for each item where the student lost points. Items with full credit get no section, unless the grader found a better habit worth suggesting; those appear last, under Other Feedback, and cost no points.
+```
+=== Avery, Ann (aaa11) ===
+Total: 27 / 30
+
+Part 1 - Head at the well: 12 / 15
+  You measured head from the well screen. Measure it from the datum in B4,
+  which gives 41.2 ft.
+Part 2 - Gradient: 15 / 15
+
+Other feedback
+  Part 2 - Gradient: =AVERAGE(C8:C10) picks up a row inserted later; C8,C9,C10 does not.
+
+Good work overall. Look over the points missed above.
+```
+
+Change a score or a sentence in place. **Edit this file, never the spreadsheet** — step 4 rebuilds `scores.xlsx` from it. If you change an item's score, change the Total line to match, or let finalize fix it for you. A line starting with `#` is a note to you and is never sent; the grader uses those to flag a judgment call worth a look.
+
+Items with full credit get no explanation. Under Other feedback the grader puts better habits on full-credit work, which cost no points.
 
 ### 4. Send the grades
 
@@ -255,11 +269,11 @@ Ask for it the same way you asked for the grading:
 finalize 01_head
 ```
 
-"sync the scores", "I'm done reviewing", "I bumped a couple of scores" all mean the same thing. Nothing is regraded — the documents on disk are already the answer, and this reads them.
+"sync the scores", "I'm done reviewing", "I bumped a couple of scores" all mean the same thing. Nothing is regraded — the feedback file on disk is already the answer, and this reads it.
 
-It writes their scores into `scores.xlsx`, then lists what it would send: each student's score, what Canvas holds now, whether Canvas marked the work late, and the feedback document to attach. Nothing goes to Canvas until you say yes. Then it enters each score and attaches each document to the student's submission as a comment.
+It checks every block, rebuilds `scores.xlsx`, then lists what it would send: each student's score, what Canvas holds now, and whether Canvas marked the work late. Nothing goes to Canvas until you say yes. Then it enters each score and posts each student's block as a comment on their submission.
 
-Scores go up raw, because Canvas applies the course's late policy itself (CE 544: 10% a day, down to 50%); a late submission shows its deduction in the Canvas gradebook, and the feedback document never mentions it. Grades stay hidden from students until you post them in Canvas.
+Scores go up raw, because Canvas applies the course's late policy itself (CE 544: 10% a day, down to 50%); a late submission shows its deduction in the Canvas gradebook, and the feedback never mentions it. Grades and comments stay hidden from students until you post them in Canvas.
 
 Nothing is sent to a student listed under any of these:
 
@@ -267,13 +281,13 @@ Nothing is sent to a student listed under any of these:
 |---|---|
 | **CHANGED IN CANVAS** | a score changed in Canvas since the last send, or entered there directly; it is replaced only if you name the student and say so |
 | **RESUBMITTED SINCE THE PULL** | a newer attempt than the one graded; `grade 01_head` again picks it up |
-| **UP TO DATE** | Canvas already has this score and this document |
-| **BLOCKED** | the document disagrees with itself or with `scores.xlsx`; fix it and finalize again |
+| **UP TO DATE** | Canvas already has this score and this text |
+| **BLOCKED** | the block needs fixing (below), or is still masked; fix it and finalize again |
 | **CANNOT SEND** | the assignment posts grades automatically (see [setup step 6](#6-the-canvas-token-and-the-canvas-block)) |
 
-It also catches the mistake that is easy to make by hand: bumping a score in the summary table and leaving the section line or the totals showing the old number. It reports those rather than guessing, and can recompute the totals from the table if you ask. To see what it found before anything is written, say `check 01_head` instead.
+A block needs fixing when its Total line disagrees with its items, an item gives more than its points, an item loses points with nothing under it to say why, or the items don't match the rubric. Finalize lists those blocks and can rewrite a wrong Total for you. To see what it found before anything is written, say `check 01_head` instead.
 
-Edit another document afterward and say `finalize 01_head` again; only what changed goes to Canvas.
+Edit the file again afterward and say `finalize 01_head` again; only what changed goes to Canvas. A changed block replaces the comment sent before, so the student sees one comment, current.
 
 By hand, if you'd rather:
 
@@ -305,13 +319,13 @@ Round 2's work lands in its own folders, so review means reading the three late 
 
 ```
 ~/grading/ce544/2027-winter/01_head/
-├── feedback1/          round 1, already sent
-├── feedback2/          ← the only documents to read this time
+├── feedback1.txt       round 1, already sent
+├── feedback2.txt       ← the only file to read this time
 ├── round2_summary.txt  who was new, and whose grade is changing
 └── scores.xlsx         the whole class, with a Round column
 ```
 
-Read `round2_summary.txt` first. The folder shows who was graded and can't show why. A student who resubmitted already has a grade posted, so their row corrects something they have seen:
+Read `round2_summary.txt` first. The feedback file shows who was graded and can't show why. A student who resubmitted already has a grade posted, so their row corrects something they have seen:
 
 ```
 Round 2 — graded 2 Feb 2027
@@ -323,9 +337,9 @@ RESUBMITTED (1) — already graded and sent; these scores are changing
   Ngo, Alex (ango7)      was 26 Jan 10:02, now 1 Feb 22:40
 ```
 
-Then `finalize 01_head` again. It reconciles `scores.xlsx` across every round — one workbook for the class, with a **Round** column recording who was graded when — and sends only the round just graded. `--round all` sends everyone, and still leaves alone any score changed in Canvas.
+Then `finalize 01_head` again. It rebuilds `scores.xlsx` across every round — one workbook for the class, with a **Round** column recording who was graded when — and sends only the round just graded. `--round all` sends everyone, and still leaves alone any score changed in Canvas.
 
-If someone resubmitted, they have a document in both folders. The later one is the score, and `sync_scores.py` says so rather than letting the stale one count.
+If someone resubmitted, they have a block in both files. The later one is the score, and `sync_scores.py` says so rather than letting the stale one count. Their new attempt gets a new comment in Canvas; the round 1 comment stays on the attempt it graded.
 
 ---
 
@@ -370,7 +384,7 @@ It finds the Canvas assignment for the key, then downloads every student's lates
 
 It reports counts — new, resubmitted, unchanged, late, no submission — and no names, since nothing is masked yet. A student whose `login_id` gives no usable NetID gets their Canvas user id in the NetID slot, and the report lists them by that id.
 
-`canvas.json` records, for every pull, each file's Canvas user id, attachment id and attempt, and then every score and document sent. It holds names and NetIDs, so like `roster.json` it stays in the workspace at mode 600.
+`canvas.json` records, for every pull, each file's Canvas user id, attachment id and attempt, and then every score and comment sent. It holds names and NetIDs, so like `roster.json` it stays in the workspace at mode 600.
 
 ### Phase 1 — Resolve the assignment
 
@@ -421,26 +435,29 @@ Point it at a later pull and it becomes a diff: returning students keep their co
 
 Detection is deliberately local. Sending a page to a vision model to locate the name would transmit the very thing the redaction exists to withhold.
 
-### Phases 3–4 — Grade and generate
+### Phases 3–4 — Grade and write the feedback file
 
-Grades the files `TO_GRADE.txt` lists, writes one feedback `.docx` per student into that round's `feedback<N>/`, and adds their rows to `scores.xlsx`. Everything it generates along the way — the checker script, the intermediate JSON, the notes — goes in `work/`, so nothing lands in a git repo.
+```bash
+python "$GT/write_feedback.py" ~/grading/ce544/2027-winter/01_head --round 1
+```
+
+Grades the files `TO_GRADE.txt` lists and records each student's scores and wording in `work/grading_results1.json`. `write_feedback.py` renders that into `feedback1.txt`, one block per student, with the rubric's labels and points from `work/framework.json`. It refuses to replace a feedback file that already exists, since that file may hold your review edits. Everything generated along the way — the checker script, the intermediate JSON, the notes — goes in `work/`, so nothing lands in a git repo.
 
 ### Phase 5 — Restore identities
 
 ```bash
-python "$GT/anonymize.py" unmask ~/grading/ce544/2027-winter/01_head/feedback1 \
-    --roster ~/grading/ce544/2027-winter/01_head/roster.json \
-    --scores ~/grading/ce544/2027-winter/01_head/scores.xlsx
+python "$GT/anonymize.py" unmask ~/grading/ce544/2027-winter/01_head/feedback1.txt \
+    --roster ~/grading/ce544/2027-winter/01_head/roster.json
+python "$GT/sync_scores.py" ~/grading/ce544/2027-winter/01_head --apply
 ```
 
-It:
+`unmask`:
 
-1. renames feedback files to `last_first_netid_...`
-2. replaces the code *inside* each document with `First Last (netid)`
-3. turns codes in `scores.xlsx` into NetIDs and fills the First/Last Name columns
-4. writes `round<N>_summary.txt` — who this round covered, and whose grade is being corrected rather than posted for the first time
+1. turns each block's `=== S-7F3A2B ===` header into `=== Avery, Ann (aaa11) ===`
+2. replaces a code anywhere else in a block with the student's name
+3. writes `round<N>_summary.txt` — who this round covered, and whose grade is being corrected rather than posted for the first time
 
-Safe to run again on a later round: documents restored earlier are recognized and left alone. Under Codex there is nothing to restore, so it only writes the summary.
+Then `sync_scores.py --apply` builds `scores.xlsx` for the review. Safe to run again on a later round: blocks restored earlier are left alone. Under Codex there is nothing to restore, so `unmask` only writes the summary.
 
 ### Phase 6 — Reconcile and send after your review
 
@@ -449,17 +466,17 @@ python "$GT/sync_scores.py" ~/grading/ce544/2027-winter/01_head --apply
 python "$GT/canvas_push.py" ~/grading/ce544/2027-winter/01_head [--send]
 ```
 
-This is what `finalize 01_head` runs. The feedback document is the score of record, so `sync_scores.py` reads them and derives the workbook. Without `--apply` it only reports. It:
+This is what `finalize 01_head` runs. The feedback files are the scores of record. Without `--apply`, `sync_scores.py` only reports. It:
 
-1. checks each document against itself — the section score lines, the summary table, and the two totals, which a hand edit usually leaves disagreeing, and flags a deduction with no section explaining it (`--fix-totals` recomputes the totals from the table; a section line is never rewritten automatically, since the bullets under it explain the number it shows)
-2. writes each document's scores into `scores.xlsx`, leaving the formulas, conditional formatting and statistics rows untouched
-3. stamps the **Round** column, adding it after Total if it isn't there
+1. checks each block: the Total line against the sum of the items, no item over its points, an explanation under every item that lost points, and the items against the rubric in `work/framework.json` (`--fix-totals` rewrites a wrong Total line; nothing else is rewritten for you)
+2. takes each student's latest round, and reports anyone graded in two rounds as SUPERSEDED
+3. rebuilds `scores.xlsx` from scratch, with `=SUM()` totals, a **Round** column, the statistics rows and conditional formatting, and says whose total changed since the last build
 
-`canvas_push.py` without `--send` lists and sends nothing. With it, for each student the round graded, it uploads the feedback document, then enters the score and attaches the document as a submission comment in one request, and records what it sent in `canvas.json`. The next push compares against that record: a score in Canvas that differs from the last one sent was changed there, and stays unless `--overwrite <netid>` names the student. It reads the score from the document, checks it against the rubric cells in `scores.xlsx`, and refuses a student where the two differ, since that means a document was edited after finalize.
+`scores.xlsx` is saved with a flag that makes Excel compute every formula when it opens. No step reads those computed values, so the pipeline needs no spreadsheet program of its own.
 
-It never posts grades, and refuses to send at all while the assignment posts grades automatically.
+`canvas_push.py` without `--send` lists and sends nothing. With it, for each student the round graded, it enters the score and posts the student's block as a submission comment in one request, and records the score, the comment's Canvas id and a hash of its text in `canvas.json`. The next push compares against that record. A score in Canvas that differs from the last one sent was changed there, and stays unless `--overwrite <netid>` names the student. A block whose text changed since it was sent edits that same comment, so the student never sees two versions. A block that fails the checks above, or still carries a code, is not sent.
 
-`scores.xlsx` is saved with a flag that makes Excel recompute every formula when it opens, so the Total column and statistics fill in for you. No step reads those computed values, so the pipeline needs no spreadsheet program of its own.
+It never posts grades or comments, and refuses to send at all while the assignment posts grades automatically.
 
 ### Phase 7 — Debrief
 
@@ -489,7 +506,7 @@ That distinction rests on a number rather than an impression. For each rubric it
   P5                  10    6.0    40%    61%    59%   0.02   SUSPECT THE WORDING
 ```
 
-The numbers say where to look. What went wrong comes from reading the feedback documents, so every claim in the debrief names the specific misconception and quotes the instruction that invited it — "fourteen of thirty-eight measured head from the well screen rather than the datum", not "students found Part 2 hard". Where the wording is at fault it drafts the replacement sentence for you to take or reject; it never edits the content repo.
+The numbers say where to look. What went wrong comes from reading the feedback files, so every claim in the debrief names the specific misconception and quotes the instruction that invited it — "fourteen of thirty-eight measured head from the well screen rather than the datum", not "students found Part 2 hard". Where the wording is at fault it drafts the replacement sentence for you to take or reject; it never edits the content repo.
 
 Under about eight students it says the class was too small to tell rather than reporting noise. An assignment that worked is a valid finding, and the debrief says so plainly instead of manufacturing a problem every time.
 
@@ -535,7 +552,7 @@ Tier 3 is deliberately not per-course: CCE 270 and CE 544 both assign Python, an
 
 **Bump `version` in both `plugins/grading/.claude-plugin/plugin.json` and `plugins/grading/.codex-plugin/plugin.json` on every release.** Users are pinned to the version they installed, so an unchanged version string means nobody gets the change — the marketplace updates, the installed copy does not, and the only symptom is that a documented feature appears not to exist. `tests/test_manifests.py` fails if the two disagree.
 
-Use semver against the *user's* workflow: a bump to the minor version for new capability, to the major for anything that changes what they do by hand or removes an artifact they relied on. v2.0.0 was major because `unmask` stopped producing the upload zip and CSV; v3.0.0 because Learning Suite went.
+Use semver against the *user's* workflow: a bump to the minor version for new capability, to the major for anything that changes what they do by hand or removes an artifact they relied on. v2.0.0 was major because `unmask` stopped producing the upload zip and CSV; v3.0.0 because Learning Suite went; v4.0.0 because feedback moved from Word documents to one text file per round, sent as Canvas comments.
 
 After committing the bump:
 
@@ -579,9 +596,7 @@ grading_tools/
         ├── SKILL.md                    workflow + grading principles
         ├── references/
         │   ├── grading_code.md          Python, notebooks, scripts
-        │   ├── api_reference.md         openpyxl patterns
-        │   ├── feedback-template.md     docx template
-        │   └── scores-template.md       xlsx template
+        │   └── api_reference.md         openpyxl patterns, grading results format
         └── scripts/
             ├── preflight_sync.py        verify tooling installed, repos in sync
             ├── check_deps.py            verify every tool the pipeline needs is present
@@ -589,8 +604,10 @@ grading_tools/
             ├── framework.py             stamp / check the cached rubric map
             ├── anonymize.py             mask / unmask, and diff later pulls
             ├── redact_scan.py           black out the header band on scans
-            ├── sync_scores.py           feedback docs -> scores.xlsx
-            ├── canvas_push.py           scores + feedback -> Canvas
+            ├── write_feedback.py        grading results -> feedbackN.txt
+            ├── feedback_file.py         read and check the feedback file format
+            ├── sync_scores.py           feedback files -> checks + scores.xlsx
+            ├── canvas_push.py           scores + comments -> Canvas
             ├── canvas_api.py            Canvas client, course.yml canvas block
             └── debrief_stats.py         per-item stats for the debrief
 ```
