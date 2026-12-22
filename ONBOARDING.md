@@ -2,17 +2,28 @@
 
 ## What the tool does
 
-The grading tool pulls an assignment's submissions from Canvas, grades them against the course's rubric and answer key, and, once you have reviewed its work, sends each student's score and a feedback comment back to Canvas. You run it by typing short requests to Codex in a terminal window: Terminal on a Mac, PowerShell on Windows. Where a command differs between the two, both versions are given.
+The grading tool does the first pass of grading for you to check. It downloads an assignment's submissions from Canvas, grades each one against the assignment's rubric and answer key, and writes feedback for every student. After you have read and corrected that feedback, it sends each student's score and feedback to Canvas.
 
-Every request names an assignment by its folder in the instructor repo, under `keys/`. In the examples here that is `01_head`, CE 544's Head Calculations homework, whose folder is `keys/unit1/01_head`.
+You run it by typing short requests to Codex, an AI assistant from OpenAI that BYU licenses. You type those requests in a terminal window: the Terminal app on a Mac, or PowerShell on Windows. Where a command differs between the two, this guide gives both.
 
-A round of grading takes three requests:
+## How the pieces fit together
 
-1. **`grade 01_head`** — Codex pulls the submissions, grades them, and writes `feedback1.txt` in the assignment's grading folder, one block of feedback per student.
-2. **You review** — read `feedback1.txt` and edit any score or sentence you disagree with.
-3. **`finalize 01_head`** — Codex checks the file, updates `scores.xlsx` (a spreadsheet of every student's scores and the class averages, kept in the same folder for your reference), lists what it would send, and asks whether to send it. Type `yes` in the Codex window to send it to Canvas.
+Each course keeps its material in two GitHub repositories. A repository is a folder of files stored on GitHub, and during setup you copy both of your course's repositories to your computer.
 
-Late work and resubmissions go through the same three steps: `grade 01_head` again grades only what is new or changed, into `feedback2.txt`. Grades and comments stay hidden from students until the instructor posts them in Canvas.
+- The **course repository** holds what students see: the assignments and their rubrics. It is public.
+- The **instructor repository** holds the answer keys, so it is private. Inside it, every assignment has its own folder under `keys`. CE 544's Head Calculations homework, for example, is in `keys/unit1/01_head`.
+
+You name an assignment by the last part of its folder: `01_head`. This guide uses that one as its example throughout.
+
+Student work never goes in either repository. The tool keeps submissions, feedback and scores in a separate **grading folder** on your computer, such as `grading/ce544` inside your home folder.
+
+Grading one assignment takes three steps:
+
+1. **Type `grade 01_head`.** Codex downloads the submissions, grades them, and writes `feedback1.txt` in the grading folder, with one section of feedback per student.
+2. **Review.** Read `feedback1.txt` and edit any score or sentence you disagree with.
+3. **Type `finalize 01_head`.** Codex checks the file, updates `scores.xlsx` (a spreadsheet of every student's scores and the class averages, kept in the grading folder for your reference), lists what it would send, and asks whether to send it. Type `yes` to send it to Canvas.
+
+Late work and resubmissions go through the same three steps: typing `grade 01_head` again grades only what is new or changed, into `feedback2.txt`. Grades and feedback stay hidden from students until the instructor releases them in Canvas.
 
 ## Accounts and access
 
@@ -20,19 +31,19 @@ Ask the instructor for these three before you install anything:
 
 | Access | What it is for | How you get it |
 | --- | --- | --- |
-| GitHub: your course's instructor repo | the answer keys, which are kept private; the tool and the course content are public and need no access | send the instructor your GitHub username |
-| Codex under BYU's license | the agent that does the grading; the license covers student records under FERPA | sign in with the BYU account the license covers, never a personal ChatGPT account |
-| TA role in the Canvas course | the tool pulls submissions and enters grades under your Canvas account | the instructor adds you in the course's People page |
+| GitHub access to your course's instructor repository | it holds the answer keys, so it is private; everything else the tool uses is public | send the instructor your GitHub username |
+| Codex under BYU's license | the AI assistant that does the grading. BYU's license covers student records under FERPA, the federal student-privacy law | sign in with the BYU account the license covers, never a personal ChatGPT account |
+| TA role in the Canvas course | the tool downloads submissions and enters grades under your Canvas account | the instructor adds you on the course's People page |
 
-Your course's repos and grading folder:
+Your course's repositories and grading folder:
 
-| Course | Content repo (public) | Instructor repo (private) | Grading folder |
+| Course | Course repository (public) | Instructor repository (private) | Grading folder |
 | --- | --- | --- | --- |
 | CE 544 | `njones61/ce544` | `njones61/ce544_private` | `~/grading/ce544` |
 | CE 547 | `njones61/ce547` | `njones61/ce547_private` | `~/grading/ce547` |
 | CCE 270 | `byu-cce270/content` | `byu-cce270/instructor` | `~/grading/cce270` |
 
-The examples below use CE 544. For another course, swap in its names from this table.
+`~` stands for your home folder (on Windows, `C:\Users\<you>`). The examples below use CE 544; for another course, swap in its names from this table.
 
 ## Install the tools
 
@@ -40,20 +51,20 @@ Run these one step at a time.
 
 **On a Mac**, in Terminal:
 
-1. **Homebrew**, if `brew --version` says it is not installed. Its installer ends by printing a few "Next steps" commands; run them, then open a new Terminal window.
+1. **Homebrew**, the Mac's package installer, if `brew --version` says it is not installed. Its installer ends by printing a few "Next steps" commands; run them, then open a new Terminal window.
 
    ```bash
    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
    ```
 
-2. **poppler, the GitHub CLI and Codex.** poppler reads and redacts scanned PDFs.
+2. **poppler, the GitHub command-line tool, and Codex.** poppler lets the tool read scanned PDFs and black out names on them; the GitHub tool signs you in to GitHub.
 
    ```bash
    brew install poppler gh
    brew install --cask codex
    ```
 
-3. **Python packages**, for the Mac's own `python3`. If a window pops up offering to install the command line developer tools, click Install, wait for it to finish, and run the line again.
+3. **Python packages**, which the tool's scripts need. If a window pops up offering to install the command line developer tools, click Install, wait for it to finish, and run the line again.
 
    ```bash
    python3 -m pip install openpyxl pillow pypdf requests pyyaml
@@ -61,7 +72,7 @@ Run these one step at a time.
 
 **On Windows**, in PowerShell:
 
-1. **Git, the GitHub CLI, poppler and Python.** Close PowerShell and open a new window afterward.
+1. **Git, the GitHub command-line tool, poppler, and Python**, using winget, the installer built into Windows. Close PowerShell and open a new window afterward.
 
    ```powershell
    winget install -e --id Git.Git
@@ -76,7 +87,7 @@ Run these one step at a time.
    powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
    ```
 
-3. **Python packages.**
+3. **Python packages**, which the tool's scripts need.
 
    ```powershell
    py -m pip install openpyxl pillow pypdf requests pyyaml
@@ -84,7 +95,7 @@ Run these one step at a time.
 
 **Then, on either system:**
 
-1. **Sign in to GitHub**, so you can clone the private instructor repo. Choose GitHub.com, HTTPS, and log in with a web browser, and press Enter (yes) when it asks whether to authenticate Git with your GitHub credentials.
+1. **Sign in to GitHub**, so you can copy the private instructor repository. Choose GitHub.com, HTTPS, and log in with a web browser, and press Enter (yes) when it asks whether to authenticate Git with your GitHub credentials.
 
    ```bash
    gh auth login
@@ -98,14 +109,14 @@ Run these one step at a time.
 
 ## Set up Codex for grading
 
-Install the grading plugin:
+Add the grading tool to Codex:
 
 ```bash
 codex plugin marketplace add njones61/grading_tools
 codex plugin add grading@grading_tools
 ```
 
-Then create a grading profile. Codex runs every command in a sandbox that, by default, can write only inside the folder you started it in and has no network. Grading writes to your `grading` folder and talks to Canvas, and this profile allows exactly that. Copy this block:
+Then create a grading profile, a small settings file. To protect your computer, Codex normally cannot change files outside the folder you start it in, and cannot reach the internet. Grading has to write to your grading folder and talk to Canvas, and this profile allows those two things and nothing more. Copy this block:
 
 ```toml
 default_permissions = "grading"
@@ -140,13 +151,13 @@ pbpaste > ~/.codex/grading.config.toml
 Get-Clipboard | Set-Content -Encoding ascii "$HOME\.codex\grading.config.toml"
 ```
 
-The network list allows Canvas and the hosts Canvas stores files on, and nothing else, so student work has nowhere else to go. Before doing anything outside these limits, Codex shows the command it wants to run and waits for you to choose Yes or No. At the start of each grading session it asks to fetch the course repos from GitHub; choose Yes.
+The only internet addresses it allows belong to Canvas, so student work cannot be sent anywhere else. For anything outside these limits, Codex shows the command it wants to run and waits for you to choose Yes or No. Each time you start grading, it asks to download the latest version of your course's repositories from GitHub; choose Yes.
 
-If you have used Codex before and your `~/.codex/config.toml` sets `sandbox_mode` or has a `[sandbox_workspace_write]` section, delete those lines: Codex refuses a profile like this one while they are there.
+If you have used Codex before and your `~/.codex/config.toml` file contains a `sandbox_mode` line or a `[sandbox_workspace_write]` section, delete them: Codex will not use this profile while they are there.
 
-## Course repos, grading folder and Canvas token
+## Course repositories, grading folder and Canvas token
 
-**Clone your course's two repos side by side.** The instructor repo finds the content repo by a relative path, so they must share a parent folder.
+**Copy your course's two repositories to your computer.** Put them in the same folder, side by side, which is where the tool looks for them.
 
 ```bash
 # Mac
@@ -170,7 +181,7 @@ mkdir -p ~/grading/ce544
 mkdir -Force ~/grading/ce544
 ```
 
-**Make a Canvas API token.** In Canvas, open Account, then Settings, and under Approved Integrations choose **+ New Access Token**. Give it a purpose such as "grading tool" and an expiry at the end of the semester. Canvas shows the token once: copy it, then save it straight from the clipboard into a file only you can read:
+**Make a Canvas access token**, a long password-like code that lets the tool use Canvas as you. In Canvas, open Account, then Settings, and under Approved Integrations choose **+ New Access Token**. Give it a purpose such as "grading tool" and an expiry at the end of the semester. Canvas shows the token only once: copy it, then save it straight from the clipboard into a file only you can read:
 
 ```bash
 # Mac
@@ -183,11 +194,11 @@ mkdir -Force ~/.config/canvas
 Get-Clipboard | Set-Content -NoNewline -Encoding ascii "$HOME\.config\canvas\token"
 ```
 
-The token can do anything your Canvas account can, in every course you have. Keep it in that file. Never paste it into Codex, an email, a chat or a repo.
+The token can do anything your Canvas account can, in every course you have. Keep it in that file. Never paste it into Codex, an email, a chat or a repository.
 
 ## Check your setup
 
-The preflight checks every tool, the token file and both repos, and ends with **Ready to grade** when all is well. Run it from the instructor repo:
+This check looks for every tool, the token file and both repositories, and ends with **Ready to grade** when all is well. Run it from the instructor repository's folder:
 
 ```bash
 # Mac
@@ -201,22 +212,22 @@ $GT = (Resolve-Path ~/.codex/plugins/cache/grading_tools/grading/*/skills/homewo
 py "$GT\preflight_sync.py" .
 ```
 
-Anything it lists under MISSING comes with the command that installs it. A repo marked behind needs `git pull` in that repo; one marked dirty or diverged means something there was edited, so ask the instructor before touching it. Codex runs the same check at the start of every grading session and will not grade until it passes.
+Anything it lists under MISSING comes with the command that installs it. If it says a repository is **behind**, GitHub has a newer version: run `git pull` in that repository's folder. If it says **dirty** or **diverged**, files in that folder were changed on your computer; ask the instructor before doing anything about it. Codex runs the same check every time you ask it to grade, and will not grade until it passes.
 
 ## Grading an assignment
 
-The instructor will tell you which assignment to grade. To see every assignment's name, list the folders under `keys/` in the instructor repo (`ls keys/*` on a Mac, `ls keys\*` on Windows).
+The instructor will tell you which assignment to grade. To see the names of all of them, list the folders under `keys` in the instructor repository (`ls keys/*` on a Mac, `ls keys\*` on Windows).
 
-1. **Start Codex in the instructor repo.**
+1. **Start Codex in the instructor repository's folder**, using the grading profile.
 
    ```bash
    cd ~/python_projects/ce544_private
    codex --profile grading
    ```
 
-2. **Type `grade 01_head`.** Codex first asks permission to fetch the course repos from GitHub; choose Yes. It then pulls the submissions from Canvas, grades them, and tells you where the feedback is. If Codex does not seem to know the request, type `$homework-grader grade 01_head` instead.
+2. **Type `grade 01_head`.** Codex first asks permission to download the latest course repositories from GitHub; choose Yes. It then downloads the submissions from Canvas, grades them, and tells you where the feedback is. If Codex does not seem to understand the request, type `$homework-grader grade 01_head` instead.
 
-3. **Review the feedback.** Open `~/grading/ce544/<term>/01_head/feedback1.txt` in any text editor, such as TextEdit or Notepad (`~` is your home folder; on Windows, `C:\Users\<you>`). Each student has a block like this, and everything under the `===` line is what that student sees in Canvas:
+3. **Review the feedback.** Open `~/grading/ce544/<semester>/01_head/feedback1.txt` in any text editor, such as TextEdit or Notepad. `<semester>` is a folder the tool names after the Canvas term, such as `2027-winter`. Each student has a section like this, and everything below the `===` line is what that student sees in Canvas:
 
    ```text
    === Avery, Ann (aaa11) ===
@@ -231,41 +242,41 @@ The instructor will tell you which assignment to grade. To see every assignment'
 
    Change a score or a sentence in place. If you change a score, change the Total line to match, or let finalize fix it. A line starting with `#` is a note for you and is never sent; Codex uses those to flag a judgment call worth a second look. Leave `scores.xlsx` alone, since it is rebuilt from this file.
 
-4. **Type `finalize 01_head`.** Codex checks every block, rebuilds `scores.xlsx`, and lists each student's score with what Canvas holds now. Read the list. Codex then asks whether to send; type `yes` to send, or anything else to stop. Anything it marks BLOCKED needs fixing in the file first.
+4. **Type `finalize 01_head`.** Codex checks every student's section, rebuilds `scores.xlsx`, and lists each student's score next to what Canvas holds now. Read the list. Codex then asks whether to send; type `yes` to send, or anything else to stop. A student marked BLOCKED has a problem in their section that needs fixing first.
 
-5. **Leave the grades unposted.** They reach Canvas hidden from students. The instructor decides when to post them.
+5. **Leave the grades unreleased.** They reach Canvas hidden from students. The instructor decides when to release them.
 
-**Late work and resubmissions.** Type `grade 01_head` again. Codex pulls again and grades only what is new or changed, into `feedback2.txt`, and writes `round2_summary.txt` saying who is new and whose grade is changing. Review `feedback2.txt`, then `finalize 01_head`.
+**Late work and resubmissions.** Type `grade 01_head` again. Codex downloads again and grades only what is new or changed, into `feedback2.txt`, and writes `round2_summary.txt` saying who is new and whose grade is changing. Review `feedback2.txt`, then type `finalize 01_head`.
 
-**Edits after sending.** Edit the file and `finalize 01_head` again. Only what changed goes out, and a changed block replaces that student's earlier comment.
+**Edits after sending.** Edit the file and type `finalize 01_head` again. Only what changed goes out, and a changed section replaces that student's earlier feedback in Canvas.
 
-Other requests: `check 01_head` shows what finalize would find without writing anything, `pull 01_head` fetches submissions without grading, and `debrief 01_head` writes up how the class did once the scores are final.
+Other requests: `check 01_head` shows what finalize would find without changing anything, `pull 01_head` downloads submissions without grading them, and `debrief 01_head` writes up how the class did once the scores are final.
 
 ## Rules for student data
 
-Student submissions, feedback and scores are education records protected by FERPA.
+Student submissions, feedback and scores are protected by FERPA.
 
-- Keep them in `~/grading`. Never copy them into a git repo, an email or a chat.
-- Leave `roster.json` and `canvas.json` where they are. They tie each student to a code and a Canvas id.
-- Grade in Codex, signed in under the BYU license. Codex reads students' work under their real names, which that license covers.
-- Your Canvas token stays in `~/.config/canvas/token`.
+- Keep them in your grading folder. Never copy them into a repository, an email or a chat.
+- Leave `roster.json` and `canvas.json` in the grading folder alone. The tool uses them to match students to their Canvas records.
+- Grade in Codex, signed in under the BYU license, which covers Codex reading students' work under their real names.
+- Your Canvas token stays in its file.
 - Never take points off for lateness. Canvas applies the course's late policy when the score is entered.
 
-**Using Claude Code instead.** The same tool runs in Claude Code, which replaces every name with a code before it reads anything and puts the names back afterward. It refuses to grade under real names. To install it, run these inside Claude Code, then add `"enabledPlugins": { "grading@grading_tools": true }` to `~/.claude/settings.json` so it works in every course repo:
+**Using Claude Code instead.** The same tool runs in Claude Code, Anthropic's AI assistant. There it replaces every student's name with a code before reading any work, and puts the names back afterward. To add it to Claude Code, type these inside Claude Code, then add `"enabledPlugins": { "grading@grading_tools": true }` to the file `~/.claude/settings.json`:
 
 ```text
 /plugin marketplace add njones61/grading_tools
 /plugin install grading@grading_tools
 ```
 
-An assignment stays with the agent that graded its first round. One started in Claude Code stays masked if Codex grades its late work; one started in Codex can move to Claude Code only by regrading the whole class.
+An assignment keeps the way its first round was graded. One started in Claude Code keeps using codes even when Codex grades its late work, and one started in Codex can move to Claude Code only by regrading the whole class.
 
 ## Updates and help
 
-When the instructor announces a new version, update it with one command, then start Codex again:
+When the instructor announces a new version, update with one command, then start Codex again:
 
 ```bash
 codex plugin marketplace upgrade grading_tools
 ```
 
-The full manual, including what each step does under the hood, is the [README](README.md). When something fails, send the instructor the exact message Codex or the preflight printed.
+The full manual, including what each step does behind the scenes, is the [README](README.md). When something fails, send the instructor the exact message Codex or the setup check printed.
