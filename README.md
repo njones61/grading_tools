@@ -2,6 +2,8 @@
 
 Plugin marketplace holding the teaching tools shared across BYU courses. Currently one plugin: **grading**, which provides the `homework-grader` skill. The same repo installs into Codex and into Claude Code, and both run the same skill and the same scripts.
 
+New TAs start with [ONBOARDING.md](ONBOARDING.md): what to install and how to grade an assignment, for Mac and Windows.
+
 **This file is the grading manual for every course.** The course repos hold keys and course policy; how the grading workflow itself works is documented here, once, in the same repo as the scripts it describes.
 
 | Course | Content repo | Instructor repo | Workspace |
