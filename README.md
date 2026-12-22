@@ -1,6 +1,6 @@
 # grading_tools
 
-Private plugin marketplace holding the teaching tools shared across BYU courses. Currently one plugin: **grading**, which provides the `homework-grader` skill. The same repo installs into Codex and into Claude Code, and both run the same skill and the same scripts.
+Plugin marketplace holding the teaching tools shared across BYU courses. Currently one plugin: **grading**, which provides the `homework-grader` skill. The same repo installs into Codex and into Claude Code, and both run the same skill and the same scripts.
 
 **This file is the grading manual for every course.** The course repos hold keys and course policy; how the grading workflow itself works is documented here, once, in the same repo as the scripts it describes.
 
@@ -38,7 +38,7 @@ codex plugin add grading@grading_tools
 /plugin install grading@grading_tools
 ```
 
-Both clone this repo with your existing GitHub credentials, so a private repo works without extra setup.
+This repo is public, so installing needs no GitHub access. Each course's instructor repo is private, since it holds the answer keys; graders need access to that one.
 
 In Claude Code, **`/plugin install` enables the plugin for the current project only.** It writes `.claude/settings.json` into whatever repo you ran it from, which limits the skill to that one course and leaves an untracked file that fails the Phase 0 preflight. To get it everywhere, put this in `~/.claude/settings.json` and delete any `.claude/settings.json` the install left behind:
 
@@ -105,7 +105,7 @@ enabled = true
 EOF
 ```
 
-Then start Codex for grading with `codex --profile grading`.
+On Windows, save the same lines, from `default_permissions` to the last `allow`, as `%USERPROFILE%\.codex\grading.config.toml`. Then start Codex for grading with `codex --profile grading`.
 
 With this profile, commands can write to the grading workspace, the repo you started in, and the temp folders. The network reaches Canvas and the hosts Canvas stores files on, and nothing else, so student work has nowhere else to go. `omit_skill_descriptions = false` puts each skill's description back in the list Codex hands the model, which recent Codex versions leave out. With the description there, a bare `finalize 01_head` finds this skill; without it, start each request with `$homework-grader`.
 
@@ -128,6 +128,14 @@ git clone https://github.com/njones61/ce544_private.git
 ```bash
 brew install poppler                 # renders scanned PDFs for redaction and reading
 python3 -m pip install openpyxl pillow pypdf requests pyyaml
+```
+
+On Windows, in PowerShell:
+
+```powershell
+winget install -e --id oschwartz10612.Poppler
+winget install -e --id Python.Python.3.13
+py -m pip install openpyxl pillow pypdf requests pyyaml
 ```
 
 openpyxl reads submissions and builds `scores.xlsx`, Pillow and pypdf black out the name band on scans, and requests and PyYAML talk to Canvas and read `course.yml`. Install them for the `python3` that runs the scripts. On a Mac that is usually Apple's own, which puts them in your user folder. Homebrew's Python refuses `pip install` outright; use Apple's, conda, or a virtual environment.
@@ -160,7 +168,14 @@ pbpaste > ~/.config/canvas/token
 chmod 600 ~/.config/canvas/token
 ```
 
-`pbpaste` writes it straight from the clipboard, so it never lands in your shell history. The token can do anything your Canvas account can, in every course. The scripts refuse a token file other accounts can read, send it only to the course's Canvas host as a header, and never print it or put it in a URL. Keep it out of every repo.
+On Windows, in PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.config\canvas" | Out-Null
+Get-Clipboard | Set-Content -NoNewline -Encoding ascii "$HOME\.config\canvas\token"
+```
+
+Both write it straight from the clipboard, so it never lands in your shell history. A file in your own user folder is private to your account on Windows, which has no `chmod`. The token can do anything your Canvas account can, in every course. The scripts refuse a token file other accounts can read, send it only to the course's Canvas host as a header, and never print it or put it in a URL. Keep it out of every repo.
 
 **`course.yml`** names the Canvas course:
 

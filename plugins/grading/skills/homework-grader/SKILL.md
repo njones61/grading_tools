@@ -16,6 +16,8 @@ Grading is tedious and error-prone done by hand, but doing it *well* requires ge
 
 Every command below runs a script from the `scripts/` folder beside this SKILL.md. `$GT` stands for that folder's absolute path: the directory this file was loaded from, plus `/scripts`. Shell variables do not carry from one command to the next, so write the full path into each command, or begin each one with `GT=<path>;`.
 
+On Windows, Codex runs PowerShell: run the scripts with `py` in place of `python3` (`py "$GT\preflight_sync.py" ...`), and set a variable as `$GT = '<path>';`.
+
 The skill runs under Claude Code and under Codex. Everything below applies to both, apart from three differences.
 
 **Names.** Under Claude Code every student is masked: names become codes before you read anything, and come back in Phase 5. Codex runs under the university's FERPA agreement, so under Codex you grade the files under the students' real names (`mask --real-names` in Phase 2.5). Know which agent you are, and follow the matching instructions wherever a phase gives two.

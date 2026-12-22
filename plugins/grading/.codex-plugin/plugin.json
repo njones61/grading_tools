@@ -1,6 +1,6 @@
 {
   "name": "grading",
-  "version": "4.0.1",
+  "version": "4.1.0",
   "description": "Homework grading across paired public content / private instructor course repos, with submissions pulled from Canvas and grades sent back",
   "author": {
     "name": "Norm Jones"

@@ -600,3 +600,42 @@ def test_unmask_under_real_names_only_writes_the_summary(fake, tmp_path, monkeyp
     assert f.read_bytes() == before
     summary = (adir / "round1_summary.txt").read_text()
     assert "Avery, Ann (aaa11)" in summary and "nothing to restore" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- #
+# Windows
+# --------------------------------------------------------------------------- #
+def test_token_on_windows_skips_the_mode_check_and_a_bom(tmp_path, monkeypatch):
+    t = tmp_path / "token"
+    t.write_bytes(b"\xef\xbb\xbftok-123\r\n")         # what a Windows editor saves
+    os.chmod(t, 0o644)
+    monkeypatch.setattr(canvas_api, "WINDOWS", True)
+    assert canvas_api.read_token(t) == "tok-123"
+    assert "Get-Clipboard" in canvas_api.token_setup(t) and "pbpaste" not in \
+        canvas_api.token_setup(t)
+    monkeypatch.setattr(canvas_api, "WINDOWS", False)
+    with pytest.raises(CanvasError, match="readable by other accounts"):
+        canvas_api.read_token(t)
+
+
+@pytest.mark.parametrize("theirs, want", [
+    ('what?.xlsx', 'what-.xlsx'),
+    ('a<b>c|d*e"f.py', 'a-b-c-d-e-f.py'),
+    ('final. ', 'final'),
+])
+def test_filenames_are_legal_on_windows(theirs, want):
+    assert canvas_api.clean_filename(theirs) == want
+
+
+def test_names_print_on_a_legacy_windows_console(tmp_path):
+    import subprocess
+    script = tmp_path / "p.py"
+    script.write_text(
+        "import sys; sys.path.insert(0, %r)\n"
+        "from feedback_file import utf8_output\n"
+        "utf8_output(); print('Nguy\\u1ec5n, Th\\u1ea3o (tn22)')\n" % str(
+            Path(anonymize.__file__).parent), encoding="utf-8")
+    env = dict(os.environ, PYTHONIOENCODING="cp1252")
+    out = subprocess.run([sys.executable, str(script)], capture_output=True, env=env)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.decode("utf-8").strip() == "Nguy\u1ec5n, Th\u1ea3o (tn22)"

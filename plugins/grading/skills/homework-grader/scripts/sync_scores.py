@@ -34,7 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from feedback_file import (check, fix_totals, fmt, norm, parse,  # noqa: E402
-                           round_files, rubric_from)
+                           round_files, rubric_from, utf8_output)
 
 NON_STUDENT = re.compile(r"^(max\s*points?|average|median|std|count|total)\b", re.I)
 
@@ -52,7 +52,7 @@ def num(text):
 
 def load_framework(adir):
     try:
-        return json.loads((adir / "work" / "framework.json").read_text())
+        return json.loads((adir / "work" / "framework.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -268,6 +268,7 @@ def previous_scores(path):
 
 
 def main():
+    utf8_output()
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("assignment_dir", type=Path)

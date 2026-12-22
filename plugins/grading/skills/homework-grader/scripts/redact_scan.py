@@ -28,6 +28,7 @@ whole page.
 """
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -49,6 +50,10 @@ FULL_PAGE_COVERAGE = 0.80
 # Everything a scan has to pass through. A file with one of these extensions
 # is assumed to carry a name as pixels until redaction proves otherwise.
 REDACTABLE_EXT = PDF_EXT | IMAGE_EXT | UNSUPPORTED_EXT
+
+
+POPPLER_INSTALL = ("winget install -e --id oschwartz10612.Poppler" if os.name == "nt"
+                   else "brew install poppler")
 
 
 def capabilities():
@@ -75,7 +80,7 @@ def capabilities():
                                "misread as a born-digital PDF and skipped"})
     if not shutil.which("pdftoppm") or not shutil.which("pdfimages"):
         missing.append({"name": "poppler (pdftoppm, pdfimages)",
-                        "install": "brew install poppler",
+                        "install": POPPLER_INSTALL,
                         "why": "rasterizes pages and detects whether a PDF is a scan"})
     return missing
 

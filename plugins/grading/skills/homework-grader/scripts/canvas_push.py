@@ -46,7 +46,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from canvas_api import (CanvasError, Canvas, load_manifest, now_iso,  # noqa: E402
                         pulled_record, read_token, save_manifest,
                         user_for_netid, DEFAULT_TOKEN_FILE)
-from feedback_file import check, parse, round_files, rubric_from  # noqa: E402
+from feedback_file import (check, parse, round_files, rubric_from,  # noqa: E402
+                           utf8_output)
 
 SEND, UP_TO_DATE, CHANGED, RESUBMITTED, BLOCKED = (
     "send", "up_to_date", "changed", "resubmitted", "blocked")
@@ -100,7 +101,7 @@ def blocks_in_scope(adir, which):
 
 def rubric_of(adir):
     try:
-        return rubric_from(json.loads((adir / "work" / "framework.json").read_text()))
+        return rubric_from(json.loads((adir / "work" / "framework.json").read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return None
 
@@ -322,6 +323,7 @@ def send(cv, manifest, adir, a, rows):
 
 
 def main():
+    utf8_output()
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("assignment_dir", type=Path)

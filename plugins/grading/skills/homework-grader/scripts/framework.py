@@ -46,7 +46,7 @@ def load(path):
     if not p.is_file():
         sys.exit(f"error: no framework at {p}")
     try:
-        doc = json.loads(p.read_text())
+        doc = json.loads(p.read_text(encoding="utf-8"))
     except Exception as exc:
         sys.exit(f"error: could not read {p}: {exc}")
     src = doc.get("sources") or {}
@@ -72,7 +72,7 @@ def stamp(args):
             continue
         entry["commit"] = sha
         stamped += 1
-    p.write_text(json.dumps(doc, indent=2))
+    p.write_text(json.dumps(doc, indent=2), encoding="utf-8")
     print(f"Stamped {stamped} source file(s) in {p.name}")
     for path, why in failed:
         print(f"  COULD NOT STAMP  {path}: {why}")

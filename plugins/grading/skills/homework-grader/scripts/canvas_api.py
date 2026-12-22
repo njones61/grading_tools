@@ -49,6 +49,30 @@ class CanvasError(Exception):
 # --------------------------------------------------------------------------- #
 # Token
 # --------------------------------------------------------------------------- #
+WINDOWS = os.name == "nt"
+
+
+def token_setup(p):
+    """The commands that save a token copied from Canvas into file p."""
+    if WINDOWS:
+        return (f'New-Item -ItemType Directory -Force "{p.parent}" | Out-Null; '
+                f'Get-Clipboard | Set-Content -NoNewline -Encoding ascii "{p}"')
+    return f"mkdir -p {p.parent} && pbpaste > {p} && chmod 600 {p}"
+
+
+def token_exposed(p):
+    """A reason the token file is readable by other accounts, or None.
+
+    Mac and Linux say so in the file's mode. Windows has no mode bits: a file
+    under the user's own profile folder is private to that account unless
+    someone shared it, and the token lives there.
+    """
+    if WINDOWS:
+        return None
+    mode = stat.S_IMODE(Path(p).stat().st_mode)
+    return f"mode {mode:o}" if mode & 0o077 else None
+
+
 def read_token(path=DEFAULT_TOKEN_FILE):
     """The API token, from a file only its owner can read.
 
@@ -60,12 +84,13 @@ def read_token(path=DEFAULT_TOKEN_FILE):
         raise CanvasError(
             f"no Canvas API token at {p}. Make one in Canvas (Account > Settings > "
             "New Access Token), then:\n"
-            f"    mkdir -p {p.parent} && pbpaste > {p} && chmod 600 {p}")
-    mode = stat.S_IMODE(p.stat().st_mode)
-    if mode & 0o077:
-        raise CanvasError(f"{p} is readable by other accounts (mode {mode:o}). "
+            f"    {token_setup(p)}")
+    exposed = token_exposed(p)
+    if exposed:
+        raise CanvasError(f"{p} is readable by other accounts ({exposed}). "
                           f"Run: chmod 600 {p}")
-    token = p.read_text().strip()
+    # utf-8-sig drops the byte-order mark a Windows editor may put at the start.
+    token = p.read_text(encoding="utf-8-sig").strip()
     if not token:
         raise CanvasError(f"{p} is empty")
     return token
@@ -191,7 +216,7 @@ def load_course(instructor_repo):
         import yaml
     except ImportError:
         raise CanvasError("PyYAML is not installed: python3 -m pip install pyyaml")
-    return yaml.safe_load(manifest.read_text()) or {}
+    return yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
 
 
 def canvas_settings(course, instructor_repo):
@@ -275,7 +300,7 @@ def resolve_assignment(cv, cfg, key, override=None):
         if not af.is_file():
             raise CanvasError(f"canvas.assignments_file {af} does not exist")
         try:
-            data = json.loads(af.read_text())
+            data = json.loads(af.read_text(encoding="utf-8"))
         except ValueError as exc:
             raise CanvasError(f"could not read {af}: {exc}")
         for k in (cfg["assignments_prefix"] + key, key):
@@ -334,18 +359,25 @@ def clean_name_part(s):
     """A name made safe for the last_first_netid_ prefix.
 
     Underscores would shift the fields anonymize.py splits on, and a dot can be
-    taken for the start of an extension, so both become spaces.
+    taken for the start of an extension, so both become spaces, as do the
+    characters Windows forbids in a filename.
     """
     s = unicodedata.normalize("NFC", str(s or ""))
-    s = re.sub(r"[_./\\:\x00-\x1f]", " ", s)
+    s = re.sub(r'[_./\\:*?"<>|\x00-\x1f]', " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s or "Unknown"
 
 
-def clean_filename(s, limit=180):
-    """A student's own filename, safe to write: no separators, no leading dot."""
+def clean_filename(s, limit=120):
+    """A student's own filename, safe to write on Mac, Linux and Windows.
+
+    No separators, none of the characters Windows forbids, no leading dot, and
+    no trailing dot or space, which Windows drops silently. The length limit
+    keeps the whole path inside Windows' 260 characters.
+    """
     s = unicodedata.normalize("NFC", str(s or ""))
-    s = re.sub(r"[/\\:\x00-\x1f]", "-", s).strip().lstrip(".").strip()
+    s = re.sub(r'[/\\:*?"<>|\x00-\x1f]', "-", s).strip().lstrip(".").strip()
+    s = s.rstrip(". ")
     if not s:
         s = "submission"
     if len(s.encode("utf-8")) > limit:
@@ -393,7 +425,7 @@ def load_manifest(adir):
     if not p.exists():
         return None
     try:
-        return json.loads(p.read_text())
+        return json.loads(p.read_text(encoding="utf-8"))
     except ValueError as exc:
         raise CanvasError(f"could not read {p}: {exc}")
 
@@ -402,7 +434,7 @@ def save_manifest(adir, doc):
     """Write canvas.json atomically, owner-only: it ties NetIDs to Canvas ids."""
     p = Path(adir) / MANIFEST
     tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(doc, indent=2) + "\n")
+    tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
     tmp.replace(p)
     return p

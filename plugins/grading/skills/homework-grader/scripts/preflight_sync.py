@@ -67,7 +67,7 @@ def load_course(instructor_path):
     manifest = instructor_path / "course.yml"
     if not manifest.exists():
         sys.exit(f"error: no course.yml in {instructor_path}")
-    text = manifest.read_text()
+    text = manifest.read_text(encoding="utf-8")
     try:
         import yaml
         return yaml.safe_load(text)

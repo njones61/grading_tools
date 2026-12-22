@@ -24,7 +24,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from feedback_file import check, header_for, parse, render_block  # noqa: E402
+from feedback_file import (check, header_for, parse, render_block,  # noqa: E402
+                           utf8_output)
 
 MASKED_RE = re.compile(r"^(S-[0-9A-F]{6})_")
 REAL_RE = re.compile(r"^(?P<last>[^_]+)_(?P<first>[^_]+)_(?P<netid>[^_]+)_")
@@ -50,6 +51,7 @@ def header_of(filename):
 
 
 def main():
+    utf8_output()
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("assignment_dir", type=Path)
@@ -67,7 +69,7 @@ def main():
         sys.exit(f"error: {out.name} exists and may hold review edits. Pass --force to "
                  f"replace it.")
     try:
-        framework = json.loads((adir / "work" / "framework.json").read_text())
+        framework = json.loads((adir / "work" / "framework.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         sys.exit(f"error: cannot read work/framework.json: {exc}")
     rubric = [(r["key"], r.get("label") or r["key"], r["max"])
@@ -77,7 +79,7 @@ def main():
     results_path = (args.results or
                     adir / "work" / f"grading_results{args.round}.json").expanduser()
     try:
-        results = json.loads(results_path.read_text())
+        results = json.loads(results_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         sys.exit(f"error: cannot read {results_path}: {exc}")
 

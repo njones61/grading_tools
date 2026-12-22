@@ -114,7 +114,7 @@ def when(ts):
 def load_ledger(path):
     if path.exists():
         try:
-            return json.loads(path.read_text())
+            return json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             pass
     return {"batches": [], "students": {}}
@@ -465,7 +465,7 @@ def resolve_domain_sources(root, explicit):
     if not fw.exists():
         return []
     try:
-        doc = json.loads(fw.read_text())
+        doc = json.loads(fw.read_text(encoding="utf-8"))
         src = doc.get("sources", {})
         repos = {k: Path(v).expanduser() for k, v in src.get("repos", {}).items()}
         out = []
@@ -557,7 +557,7 @@ def mask(args):
     prior, ledger = {}, {"batches": [], "students": {}}
     if roster_path.exists() and not args.fresh:
         try:
-            doc = json.loads(roster_path.read_text())
+            doc = json.loads(roster_path.read_text(encoding="utf-8"))
             prior = {s["netid"].lower(): s for s in doc.get("students", [])}
         except Exception as exc:
             sys.exit(f"error: could not read {roster_path}: {exc}")
@@ -701,7 +701,7 @@ def mask(args):
         "masked": str(out),
         "students": list(students.values()),
     }
-    roster_path.write_text(json.dumps(roster, indent=2))
+    roster_path.write_text(json.dumps(roster, indent=2), encoding="utf-8")
     os.chmod(roster_path, stat.S_IRUSR | stat.S_IWUSR)  # 600 -- owner only
 
     # The ledger carries hashes, timestamps and status but no names, so it is
@@ -741,14 +741,15 @@ def mask(args):
             entry["status"] = "needs_grading"
             entry["queued_by"] = src.name
             entry["round"] = rnd
-    ledger_path.write_text(json.dumps(ledger, indent=2))
+    ledger_path.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
 
     todo = out / "TO_GRADE.txt"
     if to_grade:
         todo.write_text("\n".join(
-            name for code in sorted(to_grade) for name in sorted(to_grade[code])) + "\n")
+            name for code in sorted(to_grade) for name in sorted(to_grade[code])) + "\n",
+            encoding="utf-8")
     else:
-        todo.write_text("")
+        todo.write_text("", encoding="utf-8")
 
     # ---- report ----
     print(f"\nRound {rnd}: {'copied, real names kept,' if real else 'masked'} "
@@ -879,7 +880,7 @@ def write_round_summary(fb, by_code, rnd):
     if not ledger_path.exists():
         return None
     try:
-        ledger = json.loads(ledger_path.read_text())
+        ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
     except Exception:
         return None
 
@@ -916,7 +917,7 @@ def write_round_summary(fb, by_code, rnd):
         lines.append("")
 
     out = fb.parent / f"round{rnd}_summary.txt"
-    out.write_text("\n".join(lines))
+    out.write_text("\n".join(lines), encoding="utf-8")
     return out, sum(1 for _ in found)
 
 
@@ -924,7 +925,7 @@ def unmask(args):
     roster_path = args.roster.expanduser().resolve()
     if not roster_path.exists():
         sys.exit(f"error: no crosswalk at {roster_path}")
-    roster = json.loads(roster_path.read_text())
+    roster = json.loads(roster_path.read_text(encoding="utf-8"))
     by_code = {s["code"]: s for s in roster["students"]}
 
     fb = args.feedback_file.expanduser().resolve()
@@ -992,6 +993,9 @@ def unmask(args):
 
 
 def main():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from feedback_file import utf8_output
+    utf8_output()
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)

@@ -129,7 +129,7 @@ def masked_batches(adir):
     if not p.exists():
         return set()
     try:
-        return set(json.loads(p.read_text()).get("batches", []))
+        return set(json.loads(p.read_text(encoding="utf-8")).get("batches", []))
     except ValueError:
         return set()
 

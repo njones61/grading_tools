@@ -33,6 +33,7 @@ scored items: nothing after it is read as a score.
 """
 
 import re
+import sys
 from pathlib import Path
 
 HEADER_RE = re.compile(r"^===\s*(?P<who>.+?)\s*===\s*$")
@@ -45,6 +46,20 @@ OTHER_RE = re.compile(r"^other feedback\s*:?\s*$", re.I)
 
 # feedback1.txt, feedback2.txt, ... A bare feedback.txt is round 1.
 ROUND_FILE = re.compile(r"^feedback[_-]?(\d+)?\.txt$")
+
+
+def utf8_output():
+    """Print in UTF-8 even where the console is set to something else.
+
+    Windows gives a piped stdout -- which is what Codex reads -- its legacy
+    code page, and printing a name like Nguyễn there raises an error partway
+    through a report. Elsewhere the streams are UTF-8 already and this does
+    nothing.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        enc = (getattr(stream, "encoding", None) or "utf-8").lower().replace("-", "")
+        if enc != "utf8" and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
 
 
 def num(text):

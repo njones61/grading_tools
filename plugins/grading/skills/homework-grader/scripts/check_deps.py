@@ -30,6 +30,10 @@ import shutil
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from canvas_api import token_exposed, token_setup  # noqa: E402
+from redact_scan import POPPLER_INSTALL  # noqa: E402
+
 # (import name, pip name, what it does, which phase notices it missing)
 PYTHON_DEPS = [
     ("openpyxl", "openpyxl", "reads and writes every .xlsx in the pipeline", "2"),
@@ -42,11 +46,11 @@ PYTHON_DEPS = [
 DEFAULT_TOKEN_FILE = "~/.config/canvas/token"
 
 BINARY_DEPS = [
-    (["pdftoppm"], "brew install poppler",
+    (["pdftoppm"], POPPLER_INSTALL,
      "rasterizes PDF pages for redaction", "2.5"),
-    (["pdfimages"], "brew install poppler",
+    (["pdfimages"], POPPLER_INSTALL,
      "detects whether a PDF is a scan", "2.5"),
-    (["pdftotext"], "brew install poppler",
+    (["pdftotext"], POPPLER_INSTALL,
      "reads born-digital PDFs as text (Codex)", "3"),
 ]
 
@@ -54,12 +58,11 @@ BINARY_DEPS = [
 def check_canvas_token(token_file=None):
     """A problem with the Canvas token file, or None. Never reads the token."""
     p = Path(token_file or DEFAULT_TOKEN_FILE).expanduser()
-    make = (f"in Canvas: Account > Settings > New Access Token, then "
-            f"mkdir -p {p.parent} && pbpaste > {p} && chmod 600 {p}")
+    make = f"in Canvas: Account > Settings > New Access Token, then {token_setup(p)}"
     if not p.is_file():
         return {"name": "Canvas API token", "install": make, "phase": "0.5",
                 "why": f"pulls submissions and pushes grades; nothing at {p}"}
-    if p.stat().st_mode & 0o077:
+    if token_exposed(p):
         return {"name": "Canvas API token", "install": f"chmod 600 {p}", "phase": "0.5",
                 "why": f"{p} is readable by other accounts on this machine"}
     return None
