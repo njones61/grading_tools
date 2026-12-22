@@ -8,9 +8,9 @@ Every request names an assignment by its folder in the instructor repo, under `k
 
 A round of grading takes three requests:
 
-1. **`grade 01_head`** — Codex pulls the submissions, grades them, and writes `feedback1.txt`, one block of feedback per student.
+1. **`grade 01_head`** — Codex pulls the submissions, grades them, and writes `feedback1.txt` in the assignment's grading folder, one block of feedback per student.
 2. **You review** — read `feedback1.txt` and edit any score or sentence you disagree with.
-3. **`finalize 01_head`** — Codex checks the file, rebuilds the class spreadsheet, lists what it would send, and sends to Canvas when you say yes.
+3. **`finalize 01_head`** — Codex checks the file, updates `scores.xlsx` (a spreadsheet of every student's scores and the class averages, kept in the same folder for your reference), lists what it would send, and sends to Canvas when you say yes.
 
 Late work and resubmissions go through the same three steps: `grade 01_head` again grades only what is new or changed, into `feedback2.txt`. Grades and comments stay hidden from students until the instructor posts them in Canvas.
 
