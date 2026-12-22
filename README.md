@@ -199,6 +199,8 @@ The term folder in the workspace comes from the Canvas course's term ("2027 Wint
 
 **Make the assignments post grades manually.** In the Canvas gradebook: the gear (Gradebook Settings) → Grade Posting Policy → Manually Post Grades, which covers the whole course. A single assignment's column menu has the same setting. While an assignment posts automatically, any grade entered on it is visible to the student at once, so the push refuses to send to it.
 
+**Set the course's late policy in Canvas.** Gradebook Settings (the gear) → Late Policies → Automatically apply deduction to late submissions, with the percent per day and the lowest grade (CE 544: 10% a day, down to 50%). The grader never deducts for lateness, so without this policy a late submission loses nothing.
+
 ---
 
 ## The Repo Model

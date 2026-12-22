@@ -248,7 +248,9 @@ The instructor will tell you which assignment to grade. To see the names of all 
 
 5. **Leave the grades unreleased.** They reach Canvas hidden from students. The instructor decides when to release them.
 
-**Late work and resubmissions.** Type `grade 01_head` again. Codex downloads again and grades only what is new or changed, into `feedback2.txt`, and writes `round2_summary.txt` saying who is new and whose grade is changing. Review `feedback2.txt`, then type `finalize 01_head`.
+**Late homework and resubmissions.** Students can keep submitting after the due date until the assignment closes in Canvas. When the instructor asks you to grade what came in late, type `grade 01_head` again. Codex downloads the whole class again but grades only students whose work is new or changed. Their feedback goes in a new file, `feedback2.txt` (then `feedback3.txt`, and so on), so you only review those students. Codex also writes `round2_summary.txt`, listing who submitted for the first time and who resubmitted after already being graded. Review `feedback2.txt`, then type `finalize 01_head`; only those students are sent.
+
+Grade late work exactly as you would on-time work, with no deduction for lateness. Canvas applies the course's late penalty itself when the score arrives, so a late student sees a lower score in the gradebook than the Total in their feedback. The list `finalize` shows marks each late student with how late they were.
 
 **Edits after sending.** Edit the file and type `finalize 01_head` again. Only what changed goes out, and a changed section replaces that student's earlier feedback in Canvas.
 
@@ -262,7 +264,7 @@ Student submissions, feedback and scores are protected by FERPA.
 - Leave `roster.json` and `canvas.json` in the grading folder alone. The tool uses them to match students to their Canvas records.
 - Grade in Codex, signed in under the BYU license, which covers Codex reading students' work under their real names.
 - Your Canvas API key stays in its file.
-- Never take points off for lateness. Canvas applies the course's late policy when the score is entered.
+- Never take points off for lateness. Canvas applies the late penalty itself.
 
 **Using Claude Code instead.** The same tool runs in Claude Code, Anthropic's AI assistant. There it replaces every student's name with a code before reading any work, and puts the names back afterward. To add it to Claude Code, type these inside Claude Code, then add `"enabledPlugins": { "grading@grading_tools": true }` to the file `~/.claude/settings.json`:
 
