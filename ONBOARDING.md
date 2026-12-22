@@ -10,7 +10,7 @@ A round of grading takes three requests:
 
 1. **`grade 01_head`** — Codex pulls the submissions, grades them, and writes `feedback1.txt` in the assignment's grading folder, one block of feedback per student.
 2. **You review** — read `feedback1.txt` and edit any score or sentence you disagree with.
-3. **`finalize 01_head`** — Codex checks the file, updates `scores.xlsx` (a spreadsheet of every student's scores and the class averages, kept in the same folder for your reference), lists what it would send, and sends to Canvas when you say yes.
+3. **`finalize 01_head`** — Codex checks the file, updates `scores.xlsx` (a spreadsheet of every student's scores and the class averages, kept in the same folder for your reference), lists what it would send, and asks whether to send it. Type `yes` in the Codex window to send it to Canvas.
 
 Late work and resubmissions go through the same three steps: `grade 01_head` again grades only what is new or changed, into `feedback2.txt`. Grades and comments stay hidden from students until the instructor posts them in Canvas.
 
@@ -53,7 +53,7 @@ Run these one step at a time.
    brew install --cask codex
    ```
 
-3. **Python packages**, for the Mac's own `python3`. If it offers to install the command line developer tools, say yes and run the line again.
+3. **Python packages**, for the Mac's own `python3`. If a window pops up offering to install the command line developer tools, click Install, wait for it to finish, and run the line again.
 
    ```bash
    python3 -m pip install openpyxl pillow pypdf requests pyyaml
@@ -84,7 +84,7 @@ Run these one step at a time.
 
 **Then, on either system:**
 
-1. **Sign in to GitHub**, so you can clone the private instructor repo. Choose GitHub.com, HTTPS, and log in with a web browser, and answer yes when it asks whether to authenticate Git with your GitHub credentials.
+1. **Sign in to GitHub**, so you can clone the private instructor repo. Choose GitHub.com, HTTPS, and log in with a web browser, and press Enter (yes) when it asks whether to authenticate Git with your GitHub credentials.
 
    ```bash
    gh auth login
@@ -140,7 +140,7 @@ pbpaste > ~/.codex/grading.config.toml
 Get-Clipboard | Set-Content -Encoding ascii "$HOME\.codex\grading.config.toml"
 ```
 
-The network list allows Canvas and the hosts Canvas stores files on, and nothing else, so student work has nowhere else to go. Codex asks before doing anything outside these limits; approve the request to fetch the course repos from GitHub at the start of each grading session.
+The network list allows Canvas and the hosts Canvas stores files on, and nothing else, so student work has nowhere else to go. Before doing anything outside these limits, Codex shows the command it wants to run and waits for you to choose Yes or No. At the start of each grading session it asks to fetch the course repos from GitHub; choose Yes.
 
 If you have used Codex before and your `~/.codex/config.toml` sets `sandbox_mode` or has a `[sandbox_workspace_write]` section, delete those lines: Codex refuses a profile like this one while they are there.
 
@@ -214,7 +214,7 @@ The instructor will tell you which assignment to grade. To see every assignment'
    codex --profile grading
    ```
 
-2. **Type `grade 01_head`.** Approve Codex's request to fetch the course repos from GitHub. It then pulls the submissions from Canvas, grades them, and tells you where the feedback is. If Codex does not seem to know the request, type `$homework-grader grade 01_head` instead.
+2. **Type `grade 01_head`.** Codex first asks permission to fetch the course repos from GitHub; choose Yes. It then pulls the submissions from Canvas, grades them, and tells you where the feedback is. If Codex does not seem to know the request, type `$homework-grader grade 01_head` instead.
 
 3. **Review the feedback.** Open `~/grading/ce544/<term>/01_head/feedback1.txt` in any text editor, such as TextEdit or Notepad (`~` is your home folder; on Windows, `C:\Users\<you>`). Each student has a block like this, and everything under the `===` line is what that student sees in Canvas:
 
@@ -231,7 +231,7 @@ The instructor will tell you which assignment to grade. To see every assignment'
 
    Change a score or a sentence in place. If you change a score, change the Total line to match, or let finalize fix it. A line starting with `#` is a note for you and is never sent; Codex uses those to flag a judgment call worth a second look. Leave `scores.xlsx` alone, since it is rebuilt from this file.
 
-4. **Type `finalize 01_head`.** Codex checks every block, rebuilds `scores.xlsx`, and lists each student's score with what Canvas holds now. Read the list, then answer yes to send. Anything it marks BLOCKED needs fixing in the file first.
+4. **Type `finalize 01_head`.** Codex checks every block, rebuilds `scores.xlsx`, and lists each student's score with what Canvas holds now. Read the list. Codex then asks whether to send; type `yes` to send, or anything else to stop. Anything it marks BLOCKED needs fixing in the file first.
 
 5. **Leave the grades unposted.** They reach Canvas hidden from students. The instructor decides when to post them.
 
