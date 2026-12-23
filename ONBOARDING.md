@@ -143,7 +143,7 @@ enabled = true
 "instructure-uploads.s3.amazonaws.com" = "allow"
 ```
 
-then save it with the line for your system:
+Copy it exactly as written. `~` means your home folder, and `~/grading` is where the tool keeps every course's grading files; that location is set for each course, the same for everyone, so it can't be moved to another folder such as OneDrive. Then save it with the line for your system:
 
 ```bash
 # Mac
@@ -183,7 +183,7 @@ mkdir -p ~/grading/ce544
 mkdir -Force ~/grading/ce544
 ```
 
-**Make a Canvas API key**, a long password-like code that lets the tool use Canvas as you. Canvas calls it an access token. In Canvas, open Account, then Settings, and under Approved Integrations choose **+ New Access Token**. Give it a purpose such as "grading tool" and an expiry at the end of the semester. Canvas shows the key only once: copy it, then save it straight from the clipboard into a file only you can read:
+**Make a Canvas API key**, a long password-like code that lets the tool use Canvas as you. Canvas calls it an access token. In Canvas, open Account, then Settings, and under Approved Integrations choose **+ New Access Token**. Give it a purpose such as "grading tool" and an expiry at the end of the semester. Canvas shows the key only once: copy it, then save it straight from the clipboard into a file only you can read. The tool reads the key from this file and nowhere else. If you already have a key from Canvas and still have the key itself, you can save that one here instead of making a new one.
 
 ```bash
 # Mac
