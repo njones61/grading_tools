@@ -143,7 +143,7 @@ enabled = true
 "instructure-uploads.s3.amazonaws.com" = "allow"
 ```
 
-Copy it exactly as written. `~` means your home folder, and `~/grading` is where the tool keeps every course's grading files; that location is set for each course, the same for everyone, so it can't be moved to another folder such as OneDrive. Then save it with the line for your system:
+Copy it as written. `~` means your home folder, and `~/grading` is where the tool keeps every course's grading files. (To share that folder with other graders through OneDrive, see the end of the next section.) Then save it with the line for your system:
 
 ```bash
 # Mac
@@ -182,6 +182,22 @@ mkdir -p ~/grading/ce544
 # Windows (PowerShell)
 mkdir -Force ~/grading/ce544
 ```
+
+**Sharing a grading folder through OneDrive (optional).** Graders can share one grading folder, so everyone sees the same submissions, feedback and scores. One person creates a `grading` folder in OneDrive and shares it with the others, and each person adds it to their own OneDrive ("Add shortcut to My files"). Then each person, instead of creating `~/grading` as above (delete it first if you already made it empty), links it to the shared folder:
+
+```bash
+# Mac: type "ln -s ", drag the shared folder from Finder into Terminal, type " ~/grading", press Return
+ln -s <shared folder> ~/grading
+readlink ~/grading
+
+# Windows (PowerShell)
+New-Item -ItemType Junction -Path "$HOME\grading" -Target "<shared folder>"
+(Get-Item ~/grading).Target
+```
+
+The second line prints the shared folder's full location. Codex will not write through a link, so open your grading profile (`open -e ~/.codex/grading.config.toml` on a Mac, `notepad $HOME\.codex\grading.config.toml` on Windows) and replace `"~/grading"` with that location in quotes, written with forward slashes (`/`) even on Windows.
+
+Only one person should grade or finalize a given assignment at a time, and OneDrive should finish syncing before the next person starts on it. Two people working on the same assignment at once can overwrite each other's files.
 
 **Make a Canvas API key**, a long password-like code that lets the tool use Canvas as you. Canvas calls it an access token. In Canvas, open Account, then Settings, and under Approved Integrations choose **+ New Access Token**. Give it a purpose such as "grading tool" and an expiry at the end of the semester. Canvas shows the key only once: copy it, then save it straight from the clipboard into a file only you can read. The tool reads the key from this file and nowhere else. If you already have a key from Canvas and still have the key itself, you can save that one here instead of making a new one.
 
